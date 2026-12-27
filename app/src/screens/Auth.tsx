@@ -219,7 +219,6 @@ export function Auth({ onAuth }: Props) {
 const PROVIDERS: { id: Provider; icon: IconName; color: string }[] = [
   { id: 'google', icon: 'google', color: '#EA4335' },
   { id: 'apple', icon: 'apple', color: '#FFFFFF' },
-  { id: 'facebook', icon: 'facebook', color: '#1877F2' },
 ];
 
 const s = StyleSheet.create({

@@ -5,11 +5,9 @@ WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-# Public ids for sign-in buttons. Unset leaves that button saying it is not set up.
+# Public id for the Google sign-in button. Unset leaves it saying it is not set up.
 ARG EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB
-ARG EXPO_PUBLIC_FACEBOOK_APP_ID
-ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB=$EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB \
-    EXPO_PUBLIC_FACEBOOK_APP_ID=$EXPO_PUBLIC_FACEBOOK_APP_ID
+ENV EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB=$EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB
 RUN npx expo export --platform web
 
 FROM nginx:1.27-alpine

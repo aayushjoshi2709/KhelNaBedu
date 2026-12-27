@@ -68,6 +68,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       .catch((e) => setPw((p) => ({ ...p, busy: false, err: e.message })));
   };
   const [leaders, setLeaders] = useState<User[]>([]);
+  const [week, setWeek] = useState<{ id: number; name: string; games: number; wins: number }[]>([]);
   const [code, setCode] = useState('');
   const [joinOpen, setJoinOpen] = useState(false);
   const [picked, setPicked] = useState<GameInfo | null>(null);
@@ -145,6 +146,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   useEffect(() => {
     refreshUser();
     api<User[]>('/api/leaderboard').then(setLeaders).catch(() => {});
+    api<typeof week>('/api/week', undefined, token).then(setWeek).catch(() => {});
     const load = () => api<RoomInfo[]>('/api/rooms').then(setRooms).catch(() => {}).finally(() => setRoomsReady(true));
     load();
     const t = setInterval(load, 4000);
@@ -534,6 +536,25 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               </View>
             </View>
 
+            {week.length > 1 && (
+              <>
+                <Text style={[ui.caption, s.section]}>This week with friends</Text>
+                <Tap style={[ui.card, { paddingVertical: 6 }]} onPress={() => setTab('friends')}>
+                  {week.slice(0, 5).map((u, i) => (
+                    <View key={u.id} style={[s.leader, u.id === user.id && s.leaderMe]}>
+                      <Text style={[s.rank, s.rankNum]}>{i + 1}</Text>
+                      <Avatar name={u.name} color={colorOf(u.id)} size={28} />
+                      <Text style={s.leaderName} numberOfLines={1}>
+                        {u.id === user.id ? 'You' : u.name}
+                      </Text>
+                      <Text style={s.wins}>{u.games} {u.games === 1 ? 'game' : 'games'}</Text>
+                    </View>
+                  ))}
+                  <Text style={[ui.dim, { paddingVertical: 8, textAlign: 'center' }]}>Counts every game you play. Starts again on Monday.</Text>
+                </Tap>
+              </>
+            )}
+
             <Text style={[ui.caption, s.section]}>Top players</Text>
             <View style={[ui.card, { paddingVertical: 6 }]}>
               {leaders.length === 0 && <Text style={[ui.dim, { paddingVertical: 8 }]}>Win a game to get on the board.</Text>}
@@ -756,7 +777,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
 
       <Sheet visible={pwOpen} onClose={() => setPwOpen(false)}>
         <Text style={ui.h1}>Change password</Text>
-        <Text style={ui.dim}>Leave the first box empty if you signed up with Google, Apple or Facebook and never set one.</Text>
+        <Text style={ui.dim}>Leave the first box empty if you signed up with Google or Apple and never set one.</Text>
         <TextInput
           style={[ui.input, /current/i.test(pw.err) && { borderColor: C.bad }]}
           placeholder="Current password"

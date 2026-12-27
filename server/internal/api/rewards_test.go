@@ -71,6 +71,18 @@ func TestShownStreak(t *testing.T) {
 	}
 }
 
+func TestWeekStart(t *testing.T) {
+	for day, want := range map[string]string{
+		"2026-12-27": "2026-12-21", // Sunday belongs to the week that began Monday
+		"2026-12-28": "2026-12-28", // Monday
+		"2027-01-01": "2026-12-28", // Friday, across the new year
+	} {
+		if got := weekStart(day); got != want {
+			t.Errorf("weekStart(%s) = %s, want %s", day, got, want)
+		}
+	}
+}
+
 func TestMissions(t *testing.T) {
 	day := "2026-12-27"
 	ms := missionsFor(day, tally{})

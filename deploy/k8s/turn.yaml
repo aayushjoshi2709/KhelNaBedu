@@ -1,0 +1,50 @@
+# Voice relay (coturn). Phones on mobile data often cannot reach each other
+# directly; their audio then goes through this. It uses the server's own
+# network: UDP and TCP 3478, and UDP 49160-49200 for the audio itself.
+# The login comes from the secret khelnabedu-optional (TURN_USER, TURN_PASS),
+# the same values the backend hands to the app.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: turn, namespace: khelnabedu }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: turn } }
+  template:
+    metadata: { labels: { app: turn } }
+    spec:
+      hostNetwork: true
+      containers:
+        - name: turn
+          image: coturn/coturn:4.6
+          args:
+            - "-n"
+            - "--log-file=stdout"
+            - "--listening-port=3478"
+            - "--min-port=49160"
+            - "--max-port=49200"
+            - "--fingerprint"
+            - "--lt-cred-mech"
+            - "--realm=khelnabedu"
+            - "--user=$(TURN_USER):$(TURN_PASS)"
+            - "--external-ip=$(HOST_IP)"
+            - "--no-cli"
+            - "--no-tls"
+            - "--no-dtls"
+            - "--no-multicast-peers"
+            # Never relay into the server's own or private networks.
+            - "--denied-peer-ip=10.0.0.0-10.255.255.255"
+            - "--denied-peer-ip=172.16.0.0-172.31.255.255"
+            - "--denied-peer-ip=192.168.0.0-192.168.255.255"
+            - "--denied-peer-ip=127.0.0.0-127.255.255.255"
+            - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+            - "--user-quota=12"
+            - "--total-quota=200"
+          env:
+            - name: HOST_IP
+              valueFrom: { fieldRef: { fieldPath: status.hostIP } }
+            - name: TURN_USER
+              valueFrom: { secretKeyRef: { name: khelnabedu-optional, key: TURN_USER } }
+            - name: TURN_PASS
+              valueFrom: { secretKeyRef: { name: khelnabedu-optional, key: TURN_PASS } }
+          resources: { requests: { cpu: 50m, memory: 64Mi } }

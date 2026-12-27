@@ -11,6 +11,11 @@ if ! command -v k3s >/dev/null; then
 fi
 until k3s kubectl get nodes 2>/dev/null | grep -q ' Ready'; do sleep 2; done
 
+# HTTPS certificates: see traefik-config.yaml (must sit next to this script).
+if [ -f "$(dirname "$0")/traefik-config.yaml" ]; then
+  cp "$(dirname "$0")/traefik-config.yaml" /var/lib/rancher/k3s/server/manifests/traefik-config.yaml
+fi
+
 k3s kubectl create namespace khelnabedu --dry-run=client -o yaml | k3s kubectl apply -f -
 
 if ! k3s kubectl -n khelnabedu get secret khelnabedu >/dev/null 2>&1; then
@@ -24,8 +29,20 @@ else
   echo "Secret khelnabedu already exists, left as is"
 fi
 
+# Voice relay login, handed to the app by the backend (see k8s/turn.yaml).
+if ! k3s kubectl -n khelnabedu get secret khelnabedu-optional >/dev/null 2>&1; then
+  ip=$(hostname -I | awk '{print $1}')
+  k3s kubectl -n khelnabedu create secret generic khelnabedu-optional \
+    --from-literal=TURN_URL="turn:$ip:3478" \
+    --from-literal=TURN_USER=khelnabedu \
+    --from-literal=TURN_PASS="$(openssl rand -hex 16)"
+  echo "Created secret khelnabedu-optional"
+fi
+
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
   ufw allow 80/tcp
   ufw allow 443/tcp
+  ufw allow 3478
+  ufw allow 49160:49200/udp
 fi
 echo "Server is ready. Push to main to deploy."

@@ -1,0 +1,24 @@
+# Lets Traefik (the ingress controller that ships with k3s) get HTTPS
+# certificates from Let's Encrypt by itself. bootstrap.sh copies this to
+# /var/lib/rancher/k3s/server/manifests/, where k3s picks it up.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    persistence:
+      enabled: true
+      size: 128Mi
+    # Lets the non-root Traefik user write the certificate file.
+    podSecurityContext:
+      fsGroup: 65532
+      fsGroupChangePolicy: OnRootMismatch
+    additionalArguments:
+      - "--certificatesresolvers.le.acme.tlschallenge=true"
+      - "--certificatesresolvers.le.acme.storage=/data/acme.json"
+      # One certificate for the site's host name, asked for once here rather
+      # than by each route. Change the name when the site gets its own domain.
+      - "--entrypoints.websecure.http.tls.certresolver=le"
+      - "--entrypoints.websecure.http.tls.domains[0].main=72-61-171-53.sslip.io"

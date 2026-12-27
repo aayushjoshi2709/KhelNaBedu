@@ -9,8 +9,8 @@ name: Deploy
 #   SSH_PRIVATE_KEY  a private key whose public half is in the server's
 #                    ~/.ssh/authorized_keys (a key made only for deploys)
 #   SSH_KNOWN_HOSTS  output of: ssh-keyscan <server address>
-# Optional repository variables (same page, Variables tab), public ids for
-# the sign-in buttons: GOOGLE_CLIENT_ID_WEB, FACEBOOK_APP_ID
+# Optional repository variable (same page, Variables tab), the public id for
+# the Google sign-in button: GOOGLE_CLIENT_ID_WEB
 
 on:
   push:
@@ -53,7 +53,6 @@ jobs:
           docker build -t khelnabedu-server:$TAG server
           docker build -t khelnabedu-web:$TAG \
             --build-arg EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB="${{ vars.GOOGLE_CLIENT_ID_WEB }}" \
-            --build-arg EXPO_PUBLIC_FACEBOOK_APP_ID="${{ vars.FACEBOOK_APP_ID }}" \
             app
 
       - name: Set up SSH

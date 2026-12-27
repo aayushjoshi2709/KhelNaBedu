@@ -89,6 +89,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/rooms", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.hub.List()) })
 	mux.HandleFunc("GET /api/leaderboard", a.leaderboard)
 	mux.HandleFunc("GET /api/missions", a.missions)
+	mux.HandleFunc("GET /api/week", a.weekly)
 	mux.HandleFunc("POST /api/purchase", a.purchase)
 	mux.HandleFunc("GET /api/friends", a.friends)
 	mux.HandleFunc("POST /api/friends/add", a.friendAdd)

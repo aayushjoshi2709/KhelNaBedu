@@ -30,31 +30,40 @@ images, copies them to the server over SSH and rolls them out.
 
 4. Push to `main`, or run the Deploy workflow by hand.
 
-## Optional settings: email, Google, Facebook
+## Settings to add: email, Google
 
-The backend reads these from a second secret, `khelnabedu-optional`. Leave out
-what you do not use. Run on the server, then restart the backend:
+The backend reads these from the secret `khelnabedu-optional`, which
+`bootstrap.sh` creates with the voice relay's login already in it. Add only
+the keys you have; run on the server, then restart the backend:
 
 ```bash
-k3s kubectl -n khelnabedu create secret generic khelnabedu-optional \
-  --from-literal=SMTP_HOST=... --from-literal=SMTP_PORT=587 \
-  --from-literal=SMTP_FROM=... --from-literal=SMTP_USER=... --from-literal=SMTP_PASS=... \
-  --from-literal=GOOGLE_CLIENT_IDS=<web id>,<android id>,<ios id> \
-  --from-literal=FACEBOOK_APP_ID=... --from-literal=FACEBOOK_APP_SECRET=...
+k3s kubectl -n khelnabedu patch secret khelnabedu-optional --type merge -p '{"stringData":{
+  "SMTP_HOST":"smtp.example.com", "SMTP_PORT":"587",
+  "SMTP_FROM":"KhelNaBedu <hello@example.com>",
+  "SMTP_USER":"...", "SMTP_PASS":"...",
+  "GOOGLE_CLIENT_IDS":"<web client id>,<android client id>,<ios client id>"
+}}'
 k3s kubectl -n khelnabedu rollout restart deployment/server
 ```
 
-Push notifications go through Expo's push service with no server setting;
-add `PUSH_URL=off` to the same secret to send none.
+| Key | What it turns on |
+|---|---|
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASS` | Sign-up and password-reset codes by email. Without `SMTP_HOST` the codes only go to the backend's log. |
+| `GOOGLE_CLIENT_IDS` | Continue with Google (comma-separated list of every client id you use) |
+| `APPLE_CLIENT_IDS` | Continue with Apple |
+| `TURN_URL`, `TURN_USER`, `TURN_PASS` | Voice relay; already set by `bootstrap.sh` |
+| `PUSH_URL` | Set to `off` to send no push notifications |
 
-Without `SMTP_HOST` the backend writes sign-up codes to its log instead of
-emailing them, so set it before real people sign up.
+The web app's Google button also needs the web client id when it is built. Add
+it on GitHub as a repository **variable** (Settings > Secrets and variables >
+Actions > Variables) named `GOOGLE_CLIENT_ID_WEB`, then run the Deploy
+workflow again.
 
-The web app's sign-in buttons need the public ids at build time. Add them as
-repository **variables** (not secrets): `GOOGLE_CLIENT_ID_WEB`,
-`FACEBOOK_APP_ID`. The phone apps read `EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID`,
-`EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS` and `EXPO_PUBLIC_FACEBOOK_APP_ID` when they
-are built.
+The phone apps read `EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID` and
+`EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS` when they are built.
+
+Facebook sign-in is switched off: its button was removed from the app. The
+backend still accepts it if `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET` are set.
 
 ## Useful commands on the server
 
@@ -66,6 +75,7 @@ k3s kubectl -n khelnabedu scale deployment/server --replicas=3
 
 ## Limits of this setup
 
-- Plain HTTP on port 80. Browsers only allow the microphone on HTTPS, so voice
-  will not work on the web until a domain and a certificate are added.
+- Voice in the browser needs HTTPS. `traefik-config.yaml` and the second
+  ingress in `k8s/ingress.yaml` ask Let's Encrypt for a certificate for the
+  host name written there; change it to your own domain when you have one.
 - One server: Postgres and Redis each run as a single pod with no backups set up.

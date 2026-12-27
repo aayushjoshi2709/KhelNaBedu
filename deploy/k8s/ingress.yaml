@@ -16,3 +16,25 @@ spec:
           - { path: /ws, pathType: Prefix, backend: { service: { name: server, port: { number: 8080 } } } }
           - { path: /healthz, pathType: Exact, backend: { service: { name: server, port: { number: 8080 } } } }
           - { path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 80 } } } }
+---
+# HTTPS on port 443 for the host name below, with the certificate Traefik gets
+# from Let's Encrypt (see ../traefik-config.yaml). Voice in the browser needs HTTPS. Change the host to
+# your own domain once its DNS points at the server; until then sslip.io
+# gives the server's address a name.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: khelnabedu-https
+  namespace: khelnabedu
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: 72-61-171-53.sslip.io
+      http:
+        paths:
+          - { path: /api, pathType: Prefix, backend: { service: { name: server, port: { number: 8080 } } } }
+          - { path: /ws, pathType: Prefix, backend: { service: { name: server, port: { number: 8080 } } } }
+          - { path: /healthz, pathType: Exact, backend: { service: { name: server, port: { number: 8080 } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: web, port: { number: 80 } } } }
