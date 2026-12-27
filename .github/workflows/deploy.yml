@@ -1,0 +1,88 @@
+name: Deploy
+
+# Tests the backend and the app, builds both container images, copies them to
+# the server and rolls them out on its Kubernetes (k3s).
+#
+# Repository secrets needed (Settings > Secrets and variables > Actions):
+#   SSH_HOST         the server's address
+#   SSH_USER         the login, e.g. root
+#   SSH_PRIVATE_KEY  a private key whose public half is in the server's
+#                    ~/.ssh/authorized_keys (a key made only for deploys)
+#   SSH_KNOWN_HOSTS  output of: ssh-keyscan <server address>
+# Optional repository variables (same page, Variables tab), public ids for
+# the sign-in buttons: GOOGLE_CLIENT_ID_WEB, FACEBOOK_APP_ID
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - run: go vet ./... && go test ./...
+        working-directory: server
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci && npx tsc --noEmit
+        working-directory: app
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build images
+        run: |
+          docker build -t khelnabedu-server:$TAG server
+          docker build -t khelnabedu-web:$TAG \
+            --build-arg EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB="${{ vars.GOOGLE_CLIENT_ID_WEB }}" \
+            --build-arg EXPO_PUBLIC_FACEBOOK_APP_ID="${{ vars.FACEBOOK_APP_ID }}" \
+            app
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy
+          chmod 600 ~/.ssh/deploy
+          printf '%s\n' "${{ secrets.SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<CONF
+          Host server
+            HostName ${{ secrets.SSH_HOST }}
+            User ${{ secrets.SSH_USER }}
+            IdentityFile ~/.ssh/deploy
+          CONF
+
+      - name: Copy images to the server
+        run: |
+          docker save khelnabedu-server:$TAG khelnabedu-web:$TAG | gzip | ssh server 'gunzip | k3s ctr images import -'
+
+      - name: Roll out
+        run: |
+          sed -i "s/IMAGE_TAG/$TAG/" deploy/k8s/server.yaml deploy/k8s/web.yaml
+          tar czf - deploy/k8s | ssh server 'rm -rf /tmp/kb && mkdir /tmp/kb && tar xzf - -C /tmp/kb &&
+            k3s kubectl apply -f /tmp/kb/deploy/k8s &&
+            k3s kubectl -n khelnabedu rollout status statefulset/postgres --timeout=180s &&
+            k3s kubectl -n khelnabedu rollout status deployment/redis --timeout=120s &&
+            k3s kubectl -n khelnabedu rollout status deployment/server --timeout=180s &&
+            k3s kubectl -n khelnabedu rollout status deployment/web --timeout=120s'
+
+      - name: Remove old images
+        run: |
+          ssh server "k3s ctr images ls -q | grep -E 'khelnabedu-(server|web):' | grep -v $TAG | xargs -r k3s ctr images rm" || true

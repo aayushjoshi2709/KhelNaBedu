@@ -1,4 +1,3 @@
-# Not yet built or run: Docker is not installed on the machine this was written on.
 FROM golang:1.26 AS build
 WORKDIR /src
 COPY go.mod go.sum ./

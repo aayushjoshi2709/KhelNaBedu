@@ -11,7 +11,11 @@ function devHost(): string {
   return Constants.expoConfig?.hostUri?.split(':')[0] ?? bundle?.match(/^https?:\/\/([^:/]+)/)?.[1] ?? 'localhost';
 }
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost()}:8080`).replace(/\/$/, '');
+// A production web build is served from the same address as the API (see
+// deploy/k8s/ingress.yaml), so it needs no configuration.
+const sameOrigin = Platform.OS === 'web' && !__DEV__ && typeof window !== 'undefined' ? window.location.origin : undefined;
+
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? sameOrigin ?? `http://${devHost()}:8080`).replace(/\/$/, '');
 export const WS_URL = API_URL.replace(/^http/, 'ws');
 
 // AdMob ad unit ids. Unset means Google's test units are used.
