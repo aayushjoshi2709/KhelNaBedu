@@ -1,4 +1,4 @@
-package main
+package realtime
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"gameroom/server/internal/games"
 	"log"
 	mrand "math/rand"
 	"strings"
@@ -76,12 +77,14 @@ type localRoom struct {
 type Hub struct {
 	rdb        *redis.Client
 	inst       string
-	onResult   func(players, winners []int64, practice bool)
-	areFriends func(a, b int64) bool // set by the app; nil in tests
-	blocked    func(uid int64, others []int64) bool
-	ps         *redis.PubSub
-	draining   atomic.Bool
-	conns      sync.WaitGroup
+	OnResult   func(players, winners []int64, practice bool)
+	AreFriends func(a, b int64) bool // set by the app; nil in tests
+	// notify pushes to a player's phones; false when they have none. nil in tests.
+	Notify   func(to, from int64, kind, title, body string, data map[string]any) bool
+	Blocked  func(uid int64, others []int64) bool
+	ps       *redis.PubSub
+	draining atomic.Bool
+	conns    sync.WaitGroup
 
 	mu      sync.Mutex
 	clients map[int64]*Client     // this instance's connections, by user
@@ -89,14 +92,14 @@ type Hub struct {
 	rooms   map[string]*localRoom // rooms with at least one local connection
 }
 
-func randID(n int) string {
+func RandID(n int) string {
 	b := make([]byte, n)
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
-func newHub(rdb *redis.Client) *Hub {
-	h := &Hub{rdb: rdb, inst: randID(6), clients: map[int64]*Client{}, rooms: map[string]*localRoom{}, where: map[int64]string{}}
+func NewHub(rdb *redis.Client) *Hub {
+	h := &Hub{rdb: rdb, inst: RandID(6), clients: map[int64]*Client{}, rooms: map[string]*localRoom{}, where: map[int64]string{}}
 	h.ps = rdb.Subscribe(context.Background(), chanCtl)
 	h.beat()
 	go h.listen()
@@ -294,8 +297,8 @@ func (h *Hub) update(id string, fn func(r *RoomState) error) (*RoomState, error)
 }
 
 func (h *Hub) publish(r *RoomState) {
-	if r.result != nil && h.onResult != nil {
-		go h.onResult(r.result.players, r.result.winners, r.result.practice)
+	if r.result != nil && h.OnResult != nil {
+		go h.OnResult(r.result.players, r.result.winners, r.result.practice)
 	}
 	meta := metaOf(r)
 	h.setMeta(r.ID, meta)
@@ -330,11 +333,11 @@ func keyPool(game string) string { return "gr:mm:" + game }
 // A solo table is an online table for one person and computer players: it is
 // never offered to matchmaking or listed in the lobby.
 func (h *Hub) create(name, game string, host int64, auto, solo bool) (string, error) {
-	if gameByID(game) == nil {
-		game = games[0].ID
+	if games.ByID(game) == nil {
+		game = games.All[0].ID
 	}
 	if auto {
-		name = gameByID(game).Name
+		name = games.ByID(game).Name
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -370,7 +373,7 @@ func (h *Hub) create(name, game string, host int64, auto, solo bool) (string, er
 }
 
 // list returns a sample of open tables for the lobby.
-func (h *Hub) list() []RoomInfo {
+func (h *Hub) List() []RoomInfo {
 	ctx := context.Background()
 	out := []RoomInfo{}
 	ids, err := h.rdb.SRandMemberN(ctx, keyRooms, lobbyLimit).Result()
@@ -515,7 +518,7 @@ func (h *Hub) upkeep() {
 // drain is called when this instance is being shut down: connected players
 // are told to reconnect, which the load balancer sends to another instance.
 // Their seats are held for awayGrace, so games carry on.
-func (h *Hub) drain() {
+func (h *Hub) Drain() {
 	h.draining.Store(true)
 	h.mu.Lock()
 	all := make([]*Client, 0, len(h.clients))
@@ -636,14 +639,14 @@ func (c *Client) enter(id string) error {
 	c.exit(true)
 	c.hub.attach(c, id) // subscribe first so nothing published is missed
 	r, err := c.hub.update(id, func(r *RoomState) error {
-		if c.hub.blocked != nil && r.member(c.id) == nil {
+		if c.hub.Blocked != nil && r.member(c.id) == nil {
 			var others []int64
 			for _, m := range r.Members {
 				if !m.Bot {
 					others = append(others, m.ID)
 				}
 			}
-			if c.hub.blocked(c.id, others) {
+			if c.hub.Blocked(c.id, others) {
 				return errBlocked
 			}
 		}
@@ -701,7 +704,7 @@ func (c *Client) readPump() {
 		case "match":
 			c.match(m.Game)
 		case "solo": // play against the computer
-			if gameByID(m.Game) == nil || noSolo[m.Game] {
+			if games.ByID(m.Game) == nil || games.NoSolo[m.Game] {
 				c.fail(userErr("That game needs another person"))
 				break
 			}
@@ -745,12 +748,12 @@ func (c *Client) readPump() {
 func (c *Client) match(game string) {
 	ctx := context.Background()
 	var pools []string
-	if gameByID(game) != nil {
+	if games.ByID(game) != nil {
 		pools = []string{game}
 	} else {
-		game = games[0].ID
-		for _, i := range mrand.Perm(len(games)) {
-			pools = append(pools, games[i].ID)
+		game = games.All[0].ID
+		for _, i := range mrand.Perm(len(games.All)) {
+			pools = append(pools, games.All[i].ID)
 		}
 	}
 	for _, g := range pools {
@@ -796,4 +799,19 @@ func (c *Client) writePump() {
 			}
 		}
 	}
+}
+
+// Inst is this instance's id, for logs and the health check.
+func (h *Hub) Inst() string { return h.inst }
+
+// Draining reports whether this instance is shutting down.
+func (h *Hub) Draining() bool { return h.draining.Load() }
+
+// Serve runs one player's connection until it closes.
+func (h *Hub) Serve(conn *websocket.Conn, uid int64, name string) {
+	cl := &Client{id: uid, name: name, cid: RandID(8), conn: conn, send: make(chan []byte, 128), hub: h}
+	h.conns.Add(1)
+	h.register(cl)
+	go cl.writePump()
+	cl.readPump()
 }

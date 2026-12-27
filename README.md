@@ -11,7 +11,7 @@ Needs Go, Node, Postgres and Redis.
 
 ```bash
 createdb gameroom
-cd server && JWT_SECRET=$(openssl rand -hex 32) DEV_PURCHASES=1 go run .
+cd server && JWT_SECRET=$(openssl rand -hex 32) DEV_PURCHASES=1 go run ./cmd/server
 cd app && npx expo start --web
 ```
 
@@ -61,21 +61,21 @@ rematch starts 10 seconds after each game. Waiting tables are kept in one Redis
 set per game (`gr:mm:<game>`), so matching works across instances.
 
 If a player is still short of opponents after 6 seconds, computer players take
-the empty seats (`server/bots.go`). They are labelled BOT in the app, play
+the empty seats (`server/internal/realtime/bots.go`). They are labelled BOT in the app, play
 legal but simple moves, leave when the last person leaves, and games against
 them do not count on the leaderboard.
 
 ## Play with computer
 
 Every game except the three conversation games has "Play with computer". It
-opens a solo table (`Solo` in `server/room.go`): a bot sits down immediately,
+opens a solo table (`Solo` in `server/internal/realtime/room.go`): a bot sits down immediately,
 nobody else can join, and it is never listed or matched. Bots pick random
 legal moves; results against bots are not counted.
 
 ## Friends
 
 Tap a player at a table to send a friend request; it becomes a friendship when
-they accept (`server/friends.go`, table `friends`). The Friends tab shows who
+they accept (`server/internal/api/friends.go`, table `friends`). The Friends tab shows who
 is online and lets you join a friend's table. Online status is a short-lived
 Redis key per connected player (`gr:on:<user>`), refreshed every 5 seconds.
 
@@ -140,17 +140,30 @@ Without the UTF-8 locale CocoaPods fails on this machine.
 
 ## Blocking and reports
 
-A player's card at the table has "Block or report" (`server/blocks.go`,
+A player's card at the table has "Block or report" (`server/internal/api/blocks.go`,
 tables `blocks` and `reports`). A blocked pair is never seated or matched
 together and cannot send friend requests; blocking also ends a friendship.
 Reports are only stored: there is no moderator screen yet, so someone has to
 read the `reports` table.
 
+## Server layout
+
+```
+server/
+  cmd/server/         entry point: reads the environment, connects, serves
+  internal/api/       HTTP routes, accounts, friends, rewards, push, database schema
+  internal/realtime/  tables, live connections, presence, computer players
+  internal/games/     the rules of each game, no network or database
+  scripts/            end-to-end test
+```
+
+`api` uses `realtime`, and `realtime` uses `games`; nothing points the other way.
+
 ## Tests
 
 ```bash
 cd server && go test ./...
-go build -o /tmp/gameroom . && node scripts/e2e.mjs /tmp/gameroom
+go build -o /tmp/gameroom ./cmd/server && node scripts/e2e.mjs /tmp/gameroom
 ```
 
 The second command starts three instances and checks cross-instance play,
@@ -170,6 +183,6 @@ scale-down and a crash. It uses Redis database 9.
 
 ## Adding a game
 
-1. Server: add a type in `server/games.go` implementing `Game`, and list it in `games`.
+1. Server: add a type in `server/internal/games/` implementing `Game`, and list it in `All`.
    Keep hidden state in a field tagged `json:"secret"`.
 2. App: add a component in `app/src/games/` and register it in `index.tsx`.

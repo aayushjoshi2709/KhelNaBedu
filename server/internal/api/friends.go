@@ -1,62 +1,14 @@
-package main
+package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"strconv"
 	"strings"
-	"time"
 )
 
 // Friends. A row (a, b) means a asked b; it is a friendship once accepted.
 // Online status is not stored in Postgres: each instance keeps a short-lived
 // Redis key per connected player, holding the table they sit at ("-" if none).
-
-const (
-	presenceTTL = 20 * time.Second
-	noTable     = "-"
-)
-
-func keyOnline(uid int64) string { return "gr:on:" + strconv.FormatInt(uid, 10) }
-
-// setWhere records where a connected player is and publishes it.
-func (h *Hub) setWhere(uid int64, room string) {
-	if room == "" {
-		room = noTable
-	}
-	h.mu.Lock()
-	h.where[uid] = room
-	h.mu.Unlock()
-	h.rdb.Set(context.Background(), keyOnline(uid), room, presenceTTL)
-}
-
-func (h *Hub) clearWhere(uid int64) {
-	h.mu.Lock()
-	delete(h.where, uid)
-	h.mu.Unlock()
-	h.rdb.Del(context.Background(), keyOnline(uid))
-}
-
-// refreshPresence keeps this instance's players marked online. Writing the
-// value each time also repairs a key another instance deleted during a
-// reconnect.
-func (h *Hub) refreshPresence() {
-	h.mu.Lock()
-	where := make(map[int64]string, len(h.where))
-	for uid, room := range h.where {
-		where[uid] = room
-	}
-	h.mu.Unlock()
-	if len(where) == 0 {
-		return
-	}
-	pipe := h.rdb.Pipeline()
-	for uid, room := range where {
-		pipe.Set(context.Background(), keyOnline(uid), room, presenceTTL)
-	}
-	pipe.Exec(context.Background())
-}
 
 type Friend struct {
 	ID     int64  `json:"id"`
@@ -105,19 +57,13 @@ func (a *App) friendList(me int64) (friendList, error) {
 		}
 	}
 	if len(out.Friends) > 0 {
-		keys := make([]string, len(out.Friends))
+		ids := make([]int64, len(out.Friends))
 		for i, f := range out.Friends {
-			keys[i] = keyOnline(f.ID)
+			ids[i] = f.ID
 		}
-		if vals, err := a.hub.rdb.MGet(context.Background(), keys...).Result(); err == nil {
-			for i, v := range vals {
-				if room, ok := v.(string); ok {
-					out.Friends[i].Online = true
-					if room != noTable {
-						out.Friends[i].Room = room
-					}
-				}
-			}
+		online, room := a.hub.Presence(ids)
+		for i := range out.Friends {
+			out.Friends[i].Online, out.Friends[i].Room = online[i], room[i]
 		}
 	}
 	// Recent players. Only a friend's presence is shown; blocked people are left out.
@@ -176,10 +122,16 @@ func (a *App) friendAdd(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
+			a.notify(other, me, "accepted", "New friend", a.username(me)+" accepted your friend request", map[string]any{"kind": "friends"})
 			return nil
 		}
-		_, err = a.db.Exec(`INSERT INTO friends (a, b) SELECT $1, id FROM users WHERE id = $2
+		res, err = a.db.Exec(`INSERT INTO friends (a, b) SELECT $1, id FROM users WHERE id = $2
 			ON CONFLICT DO NOTHING`, me, other)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				a.notify(other, me, "request", "Friend request", a.username(me)+" wants to be friends", map[string]any{"kind": "friends"})
+			}
+		}
 		return err
 	})
 }
@@ -268,40 +220,4 @@ func (a *App) areFriends(x, y int64) bool {
 	a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM friends WHERE accepted AND
 		((a = $1 AND b = $2) OR (a = $2 AND b = $1)))`, x, y).Scan(&ok)
 	return ok
-}
-
-// invite asks a friend to come to this player's table, opening a private one
-// first if they are not at a table. The friend gets it wherever they are
-// connected; nothing is stored, so an offline friend never sees it.
-func (c *Client) invite(to int64, game string) error {
-	h := c.hub
-	if h.areFriends == nil || !h.areFriends(c.id, to) {
-		return userErr("You can only invite friends")
-	}
-	if n, _ := h.rdb.Exists(context.Background(), keyOnline(to)).Result(); n == 0 {
-		return userErr("They are not online right now")
-	}
-	// One invite to the same friend every few seconds is plenty.
-	gate := "gr:inv:" + strconv.FormatInt(c.id, 10) + ":" + strconv.FormatInt(to, 10)
-	if ok, _ := h.rdb.SetNX(context.Background(), gate, 1, 5*time.Second).Result(); !ok {
-		return userErr("Invite already sent")
-	}
-	if c.room == "" {
-		id, err := h.create("", game, c.id, false, false)
-		if err == nil {
-			err = c.enter(id)
-		}
-		if err != nil {
-			return err
-		}
-	}
-	gameName := "" // named only when the invite is for one game
-	if info := gameByID(game); info != nil {
-		gameName = info.Name
-	}
-	body, _ := json.Marshal(map[string]any{"t": "invite", "from": c.id, "name": c.name, "room": c.room, "game": gameName})
-	b, _ := json.Marshal(map[string]any{"invite": to, "body": json.RawMessage(body)})
-	h.rdb.Publish(context.Background(), chanCtl, b)
-	c.send1(map[string]any{"t": "invited", "to": to})
-	return nil
 }

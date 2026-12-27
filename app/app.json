@@ -42,7 +42,8 @@
       ],
       "expo-build-properties",
       "expo-web-browser",
-      "expo-apple-authentication"
+      "expo-apple-authentication",
+      "expo-notifications"
     ],
     "scheme": "khelnabedu"
   }

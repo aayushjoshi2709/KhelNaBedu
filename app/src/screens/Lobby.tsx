@@ -5,6 +5,7 @@ import { api } from '../api';
 import { Banner } from '../ads';
 import { gameIcon, SOCIAL } from '../games';
 import { Icon, type IconName } from '../icons';
+import { disablePush, enablePush, onPushTap, pushState, type PushState } from '../push';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, C, colorOf, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
 import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission } from '../types';
@@ -84,6 +85,25 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   const [removeAsk, setRemoveAsk] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [blockedOpen, setBlockedOpen] = useState(false);
+  // Notifications: off until the player turns them on from Friends or Me.
+  const [push, setPush] = useState<PushState>('unavailable');
+  const [pushBusy, setPushBusy] = useState(false);
+  useEffect(() => {
+    pushState().then(setPush);
+    return onPushTap(() => setTab('friends'));
+  }, []);
+  const togglePush = async () => {
+    if (pushBusy) return;
+    setPushBusy(true);
+    if (push === 'on') {
+      await disablePush(token);
+      notify('Notifications are off');
+    } else {
+      notify(await enablePush(token));
+    }
+    setPush(await pushState());
+    setPushBusy(false);
+  };
   const [blocked, setBlocked] = useState<Friend[]>([]);
   const openBlocked = () => {
     setBlockedOpen(true);
@@ -342,6 +362,13 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
         {tab === 'friends' && (
           <>
             <Text style={ui.h1}>Friends</Text>
+            {push === 'off' && fl.friends.length > 0 && (
+              <Tap onPress={togglePush} style={s.nudge}>
+                <Icon name="bell-outline" size={20} color={C.dim} />
+                <Text style={s.nudgeText}>Know when a friend wants to play</Text>
+                <Text style={s.nudgeAct}>Turn on</Text>
+              </Tap>
+            )}
             {fl.requests.length > 0 && <Text style={[ui.caption, s.section]}>Wants to be friends</Text>}
             {fl.requests.map((f) => (
               <View key={f.id} style={s.listRow}>
@@ -537,6 +564,16 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                   <Text style={ui.dim}>₹99 once, on every device</Text>
                 </View>
                 <Icon name="chevron-right" size={22} color={C.mute} />
+              </Tap>
+            )}
+            {push !== 'unavailable' && (
+              <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={togglePush}>
+                <IconTile fill icon={push === 'on' ? 'bell' : 'bell-off'} tint={ART[1]} size={40} />
+                <View style={{ flex: 1 }}>
+                  <Text style={ui.h2}>Notifications</Text>
+                  <Text style={ui.dim}>{push === 'on' ? 'On: friend requests and invites to play' : 'Off: turn on to hear from friends'}</Text>
+                </View>
+                <Text style={s.nudgeAct}>{push === 'on' ? 'Turn off' : 'Turn on'}</Text>
               </Tap>
             )}
             <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={openBlocked}>
@@ -948,6 +985,7 @@ const s = StyleSheet.create({
   count: { color: C.mute, fontSize: 13, fontWeight: '700' },
   nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 4, marginTop: 6 },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
+  nudgeAct: { color: C.violet, fontSize: 14, fontWeight: '700' },
   nudgeText: { color: C.dim, fontSize: 15, fontWeight: '600', flex: 1 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 24, borderRadius: 16, borderWidth: 1, borderColor: C.line, borderStyle: 'dashed' },
   roomMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },

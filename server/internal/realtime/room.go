@@ -1,7 +1,8 @@
-package main
+package realtime
 
 import (
 	"encoding/json"
+	"gameroom/server/internal/games"
 	"strings"
 	"time"
 )
@@ -63,7 +64,7 @@ type RoomState struct {
 	FillAt  int64 `json:"fillAt,omitempty"`  // unix ms when a bot takes an empty seat
 	BotAt   int64 `json:"botAt,omitempty"`   // unix ms of the next bot move
 
-	game    Game
+	game    games.Game
 	changed bool
 	out     []outMsg
 	result  *gameResult
@@ -86,7 +87,7 @@ func (r *RoomState) decode() error {
 	if len(r.Game) == 0 || string(r.Game) == "null" {
 		return nil
 	}
-	g, err := loadGame(r.GameID, r.Game)
+	g, err := games.Load(r.GameID, r.Game)
 	r.game = g
 	return err
 }
@@ -147,7 +148,7 @@ func (r *RoomState) snapshot() []byte {
 	}
 	var game json.RawMessage
 	if r.game != nil {
-		game = publicView(r.game)
+		game = games.PublicView(r.game)
 	}
 	b, _ := json.Marshal(map[string]any{"t": "room", "room": map[string]any{
 		"id": r.ID, "name": r.Name, "host": r.Host, "members": members,
@@ -183,7 +184,7 @@ func (r *RoomState) join(id int64, name, inst, conn string) error {
 		if r.playing() {
 			return userErr("That game has already started")
 		}
-		if info := gameByID(r.GameID); info != nil && len(r.Members) >= info.Max {
+		if info := games.ByID(r.GameID); info != nil && len(r.Members) >= info.Max {
 			return userErr("That table is full")
 		}
 	}
@@ -278,7 +279,7 @@ const (
 )
 
 // begin seats everyone present and starts the selected game.
-func (r *RoomState) begin(info *GameInfo) bool {
+func (r *RoomState) begin(info *games.Info) bool {
 	var seats []int64
 	for _, mem := range r.Members {
 		if mem.Away == 0 && len(seats) < info.Max {
@@ -300,7 +301,7 @@ func (r *RoomState) auto(now time.Time) {
 	if !r.Auto {
 		return
 	}
-	info := gameByID(r.GameID)
+	info := games.ByID(r.GameID)
 	if info == nil {
 		return
 	}
@@ -443,7 +444,7 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 		if r.playing() {
 			return userErr("Finish the current game first")
 		}
-		if gameByID(m.Game) == nil {
+		if games.ByID(m.Game) == nil {
 			return userErr("Unknown game")
 		}
 		r.GameID, r.game, r.Players, r.changed = m.Game, nil, nil, true
@@ -458,7 +459,7 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 		if r.playing() {
 			return userErr("A game is already running")
 		}
-		info := gameByID(r.GameID)
+		info := games.ByID(r.GameID)
 		if info == nil {
 			return userErr("Pick a game first")
 		}

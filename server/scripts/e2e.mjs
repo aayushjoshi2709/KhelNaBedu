@@ -2,7 +2,7 @@
 // instances sharing Postgres and Redis, players at one table connected to
 // different instances, timers, scale-down and a crashed instance.
 //
-//   go build -o /tmp/gameroom . && node scripts/e2e.mjs /tmp/gameroom
+//   go build -o /tmp/gameroom ./cmd/server && node scripts/e2e.mjs /tmp/gameroom
 //
 // Needs local Postgres (database "gameroom") and Redis. Uses Redis db 9.
 import { spawn } from 'node:child_process';

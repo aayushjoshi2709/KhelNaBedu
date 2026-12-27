@@ -44,6 +44,9 @@ k3s kubectl -n khelnabedu create secret generic khelnabedu-optional \
 k3s kubectl -n khelnabedu rollout restart deployment/server
 ```
 
+Push notifications go through Expo's push service with no server setting;
+add `PUSH_URL=off` to the same secret to send none.
+
 Without `SMTP_HOST` the backend writes sign-up codes to its log instead of
 emailing them, so set it before real people sign up.
 

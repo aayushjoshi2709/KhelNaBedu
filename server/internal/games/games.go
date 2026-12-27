@@ -1,4 +1,4 @@
-package main
+package games
 
 import (
 	"encoding/json"
@@ -21,7 +21,7 @@ type Game interface {
 	Winners() []int
 }
 
-type GameInfo struct {
+type Info struct {
 	ID   string           `json:"id"`
 	Name string           `json:"name"`
 	Desc string           `json:"desc"`
@@ -31,7 +31,7 @@ type GameInfo struct {
 	Zero func() Game      `json:"-"` // empty value to decode stored state into
 }
 
-var games = []GameInfo{
+var All = []Info{
 	{"vibe", "Vibe Check", "Pick one of two, secretly. See how often you match.", 2, 2, newVibe, func() Game { return &Vibe{} }},
 	{"talk", "Deep Talk", "Question cards that go from light to personal. Take turns.", 2, 4, newTalk, func() Game { return &Talk{} }},
 	{"tod", "Truth or Dare", "Take turns. Dares you can do on a call.", 2, 8, newToD, func() Game { return &ToD{} }},
@@ -48,9 +48,9 @@ var games = []GameInfo{
 	{"rps", "Rock Paper Scissors", "First to three wins.", 2, 2, newRPS, func() Game { return &RPS{} }},
 }
 
-// loadGame rebuilds a stored game.
-func loadGame(id string, raw json.RawMessage) (Game, error) {
-	info := gameByID(id)
+// Load rebuilds a stored game.
+func Load(id string, raw json.RawMessage) (Game, error) {
+	info := ByID(id)
 	if info == nil {
 		return nil, errors.New("unknown game " + id)
 	}
@@ -58,8 +58,8 @@ func loadGame(id string, raw json.RawMessage) (Game, error) {
 	return g, json.Unmarshal(raw, g)
 }
 
-// publicView is the game as players may see it: everything but the secrets.
-func publicView(g Game) json.RawMessage {
+// PublicView is the game as players may see it: everything but the secrets.
+func PublicView(g Game) json.RawMessage {
 	full, _ := json.Marshal(g)
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(full, &fields) != nil {
@@ -73,14 +73,14 @@ func publicView(g Game) json.RawMessage {
 	return out
 }
 
-// noSolo lists the conversation games: they are about getting to know a
+// NoSolo lists the conversation games: they are about getting to know a
 // person, so they are not offered against the computer.
-var noSolo = map[string]bool{"vibe": true, "talk": true, "tod": true}
+var NoSolo = map[string]bool{"vibe": true, "talk": true, "tod": true}
 
-func gameByID(id string) *GameInfo {
-	for i := range games {
-		if games[i].ID == id {
-			return &games[i]
+func ByID(id string) *Info {
+	for i := range All {
+		if All[i].ID == id {
+			return &All[i]
 		}
 	}
 	return nil

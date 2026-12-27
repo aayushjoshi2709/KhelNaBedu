@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { disablePush } from './src/push';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StatusBar as RNStatusBar, StyleSheet, Text, View } from 'react-native';
@@ -120,6 +121,7 @@ export default function App() {
   };
 
   const logout = async () => {
+    await disablePush(token);
     await AsyncStorage.removeItem('token');
     setToken(null);
     setUser(null);

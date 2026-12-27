@@ -1,0 +1,263 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"gameroom/server/internal/games"
+	"gameroom/server/internal/realtime"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/gorilla/websocket"
+	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/redis/go-redis/v9"
+)
+
+type App struct {
+	db     *sql.DB
+	rdb    *redis.Client
+	secret []byte
+	hub    *realtime.Hub
+}
+
+type User struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Wins     int    `json:"wins"`
+	Played   int    `json:"played"`
+	AdFree   bool   `json:"adFree"`
+	Email    string `json:"email"`
+	Verified bool   `json:"verified"`
+	// Progress: see rewards.go.
+	XP      int  `json:"xp"`
+	Level   int  `json:"level"`
+	LevelAt int  `json:"levelAt"` // XP where this level started
+	NextAt  int  `json:"nextAt"`  // XP where the next level starts
+	Streak  int  `json:"streak"`  // days in a row, 0 if it has lapsed
+	Today   bool `json:"today"`   // already played today
+	Gain    int  `json:"gain"`    // XP from the last finished game
+	Bonus   int  `json:"bonus"`   // the lucky part of that
+}
+
+// progressCols are selected after the other user columns and read by progress.
+const progressCols = `, xp, streak, coalesce(last_play::text, ''), last_gain, last_bonus`
+
+// progress fills the derived progress fields from the stored ones.
+func (u *User) progress(streak int, last string) {
+	u.Level, u.LevelAt, u.NextAt = levelOf(u.XP)
+	day := today()
+	u.Streak, u.Today = shownStreak(streak, last, day), last == day
+}
+
+type claims struct {
+	UID  int64  `json:"uid"`
+	Name string `json:"name"`
+	Exp  int64  `json:"exp"`
+}
+
+func env(k, def string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return def
+}
+
+// New wires the HTTP side to the live tables.
+func New(db *sql.DB, rdb *redis.Client, secret []byte) *App {
+	a := &App{db: db, rdb: rdb, secret: secret, hub: realtime.NewHub(rdb)}
+	a.hub.OnResult = a.recordResult
+	a.hub.AreFriends = a.areFriends
+	a.hub.Notify = a.notify
+	a.hub.Blocked = a.blockedWith
+	return a
+}
+
+// Hub is the live side: tables and connections.
+func (a *App) Hub() *realtime.Hub { return a.hub }
+
+// Handler serves every route.
+func (a *App) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", a.health)
+	mux.HandleFunc("GET /api/config", a.config)
+	mux.HandleFunc("POST /api/register", a.register)
+	mux.HandleFunc("POST /api/login", a.login)
+	mux.HandleFunc("GET /api/me", a.me)
+	mux.HandleFunc("GET /api/games", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, games.All) })
+	mux.HandleFunc("GET /api/rooms", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.hub.List()) })
+	mux.HandleFunc("GET /api/leaderboard", a.leaderboard)
+	mux.HandleFunc("GET /api/missions", a.missions)
+	mux.HandleFunc("POST /api/purchase", a.purchase)
+	mux.HandleFunc("GET /api/friends", a.friends)
+	mux.HandleFunc("POST /api/friends/add", a.friendAdd)
+	mux.HandleFunc("POST /api/friends/remove", a.friendRemove)
+	mux.HandleFunc("POST /api/friends/fav", a.friendFav)
+	mux.HandleFunc("GET /api/blocks", a.blocks)
+	mux.HandleFunc("POST /api/block", a.block)
+	mux.HandleFunc("POST /api/unblock", a.unblock)
+	mux.HandleFunc("POST /api/oauth", a.oauth)
+	mux.HandleFunc("POST /api/password/forgot", a.passwordForgot)
+	mux.HandleFunc("POST /api/password/reset", a.passwordReset)
+	mux.HandleFunc("POST /api/password/change", a.passwordChange)
+	mux.HandleFunc("POST /api/verify", a.verifyEmail)
+	mux.HandleFunc("POST /api/verify/resend", a.resendCode)
+	mux.HandleFunc("POST /api/push/register", a.pushRegister)
+	mux.HandleFunc("POST /api/push/unregister", a.pushUnregister)
+	mux.HandleFunc("GET /ws", a.ws)
+	return cors(mux)
+}
+
+// health is for the load balancer: a draining instance reports unhealthy so
+// no new connections are routed to it.
+func (a *App) health(w http.ResponseWriter, r *http.Request) {
+	if a.hub.Draining() {
+		fail(w, 503, "draining")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	if a.db.PingContext(ctx) != nil || a.rdb.Ping(ctx).Err() != nil {
+		fail(w, 503, "dependency down")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "ok", "instance": a.hub.Inst()})
+}
+
+// config tells clients how to set up voice. Phones on mobile data usually
+// cannot reach each other directly, so production needs a TURN relay.
+func (a *App) config(w http.ResponseWriter, r *http.Request) {
+	ice := []map[string]any{{"urls": env("STUN_URL", "stun:stun.l.google.com:19302")}}
+	if u := os.Getenv("TURN_URL"); u != "" {
+		ice = append(ice, map[string]any{"urls": u, "username": os.Getenv("TURN_USER"), "credential": os.Getenv("TURN_PASS")})
+	}
+	writeJSON(w, 200, map[string]any{"iceServers": ice, "signIn": append([]string{}, oauthProviders()...)})
+}
+
+func cors(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(204)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// ---- tokens ----
+
+func (a *App) me(w http.ResponseWriter, r *http.Request) {
+	c, ok := a.auth(r)
+	if !ok {
+		fail(w, 401, "Please log in again")
+		return
+	}
+	u, err := a.user(c.UID)
+	if err != nil {
+		fail(w, 401, "Please log in again")
+		return
+	}
+	writeJSON(w, 200, u)
+}
+
+func (a *App) user(id int64) (User, error) {
+	var u User
+	var last string
+	var streak int
+	err := a.db.QueryRow(`SELECT id, username, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE id = $1`, id).
+		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus)
+	u.progress(streak, last)
+	return u, err
+}
+
+// purchase unlocks the ad-free upgrade for the signed-in account.
+//
+// Real money must never be trusted from the client: a production build has to
+// check the store purchase token with Google Play (or Apple) before granting.
+// That check is not wired yet, so outside DEV_PURCHASES=1 this refuses.
+func (a *App) purchase(w http.ResponseWriter, r *http.Request) {
+	c, ok := a.auth(r)
+	if !ok {
+		fail(w, 401, "Please log in again")
+		return
+	}
+	var in struct {
+		Product string `json:"product"`
+		Token   string `json:"token"`
+	}
+	if json.NewDecoder(r.Body).Decode(&in) != nil || in.Product != "remove_ads" {
+		fail(w, 400, "Unknown product")
+		return
+	}
+	if os.Getenv("DEV_PURCHASES") != "1" {
+		fail(w, 501, "Purchases are not set up on this server yet")
+		return
+	}
+	if _, err := a.db.Exec(`UPDATE users SET ad_free = TRUE WHERE id = $1`, c.UID); err != nil {
+		fail(w, 500, "Could not save the purchase")
+		return
+	}
+	u, _ := a.user(c.UID)
+	writeJSON(w, 200, u)
+}
+
+func (a *App) leaderboard(w http.ResponseWriter, r *http.Request) {
+	rows, err := a.db.Query(`SELECT id, username, wins, played, ad_free FROM users
+		WHERE played > 0 ORDER BY wins DESC, played ASC LIMIT 20`)
+	if err != nil {
+		fail(w, 500, "Could not load leaderboard")
+		return
+	}
+	defer rows.Close()
+	out := []User{}
+	for rows.Next() {
+		var u User
+		if rows.Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree) == nil {
+			out = append(out, u)
+		}
+	}
+	writeJSON(w, 200, out)
+}
+
+// ---- websocket ----
+
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  4096,
+	WriteBufferSize: 4096,
+	CheckOrigin:     func(*http.Request) bool { return true },
+}
+
+func (a *App) ws(w http.ResponseWriter, r *http.Request) {
+	c, ok := a.auth(r)
+	if !ok {
+		fail(w, 401, "Please log in again")
+		return
+	}
+	if u, err := a.user(c.UID); err != nil || !u.Verified {
+		fail(w, 403, "Confirm your email first")
+		return
+	}
+	if a.hub.Draining() {
+		fail(w, 503, "Server is restarting, reconnect")
+		return
+	}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	a.hub.Serve(conn, c.UID, c.Name)
+}

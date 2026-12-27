@@ -1,4 +1,4 @@
-package main
+package api
 
 import (
 	"crypto"
@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"gameroom/server/internal/realtime"
 	"log"
 	"math/big"
 	"net/http"
@@ -276,7 +277,7 @@ func (a *App) socialUser(provider string, id identity) (User, error) {
 	}
 	base := nameBase(id)
 	for try := 0; try < 8; try++ {
-		name := fmt.Sprintf("%s_%s", base, randID(2))
+		name := fmt.Sprintf("%s_%s", base, realtime.RandID(2))
 		var email any
 		if id.Email != "" {
 			email = strings.ToLower(id.Email)

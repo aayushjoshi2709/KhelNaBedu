@@ -58,6 +58,18 @@ reading of them.
 2. Play again with the same person; recent players on Home. **Built.**
 3. Friend streaks (days played together). **Built.**
 4. Daily missions. **Built.**
-5. Push messages (needs a native rebuild and push credentials).
+5. Push messages. **Server side built**; the phone side is next.
+   - Built: phones register an Expo push token (`POST /api/push/register`,
+     `/api/push/unregister`); the server pushes for a friend request, a request
+     accepted, and a friend's invite when the player is not in the app. The
+     same person can cause the same kind of push once in ten minutes. Only
+     people the player knows cause a push: no "come back" nags.
+   - Still to do in the app: add `expo-notifications`, ask for permission
+     after the first game with a friend (not at launch), register the token,
+     open Friends or the table from a tapped push, a switch on Me to turn
+     pushes off. Needs a native rebuild.
+   - Credentials still needed from the owner: an Expo account and project id,
+     a Firebase project's FCM key for Android, an Apple push key (paid Apple
+     developer account) for iOS.
 6. Coins and cosmetics.
 7. Weekly friends leaderboard.

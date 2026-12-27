@@ -1,4 +1,4 @@
-package main
+package games
 
 import (
 	"encoding/json"
@@ -134,7 +134,7 @@ func TestRandomPlayFinishes(t *testing.T) {
 		},
 	}
 	for id, options := range moves {
-		info := gameByID(id)
+		info := ByID(id)
 		for n := info.Min; n <= info.Max; n++ {
 			g := info.New(n)
 			turn := func() int { return int(mustField(t, g, "turn")) }
@@ -248,10 +248,10 @@ func TestRPSFirstToThree(t *testing.T) {
 // Rooms are stored in Redis between actions, so every game must come back
 // from JSON able to keep playing, and must not leak its secrets to players.
 func TestGamesSurviveStorageAndHideSecrets(t *testing.T) {
-	for _, info := range games {
+	for _, info := range All {
 		g := info.New(info.Min)
 		full, _ := json.Marshal(g)
-		back, err := loadGame(info.ID, full)
+		back, err := Load(info.ID, full)
 		if err != nil {
 			t.Fatalf("%s: %v", info.ID, err)
 		}
@@ -260,12 +260,12 @@ func TestGamesSurviveStorageAndHideSecrets(t *testing.T) {
 			t.Fatalf("%s changed in storage:\n%s\n%s", info.ID, full, again)
 		}
 		var view map[string]json.RawMessage
-		json.Unmarshal(publicView(g), &view)
+		json.Unmarshal(PublicView(g), &view)
 		if _, leaked := view["secret"]; leaked {
 			t.Fatalf("%s sends its secrets to players", info.ID)
 		}
 		if _, ok := view["turn"]; !ok {
-			t.Fatalf("%s view lost its public fields: %s", info.ID, publicView(g))
+			t.Fatalf("%s view lost its public fields: %s", info.ID, PublicView(g))
 		}
 	}
 }
@@ -274,7 +274,7 @@ func TestMemoryKeepsPlayingAfterReload(t *testing.T) {
 	g := newMemory(2).(*Memory)
 	act(t, g, 0, `{"i":0}`)
 	raw, _ := json.Marshal(g)
-	loaded, _ := loadGame("memory", raw)
+	loaded, _ := Load("memory", raw)
 	m := loaded.(*Memory)
 	pair := -1
 	for i := 1; i < 16; i++ {

@@ -1,7 +1,8 @@
-package main
+package realtime
 
 import (
 	"encoding/json"
+	"gameroom/server/internal/games"
 	"testing"
 	"time"
 )
@@ -9,7 +10,7 @@ import (
 // A lone player at an online table gets a bot, and every game can then be
 // played to the end. The human seat plays random legal moves too.
 func TestBotsFillAndFinishEveryGame(t *testing.T) {
-	for _, info := range games {
+	for _, info := range games.All {
 		r := &RoomState{ID: "BOT01", GameID: info.ID, Auto: true, Open: true, Members: []*Member{}, Chat: []ChatMsg{}}
 		now := time.Now()
 		if err := r.join(1, "asha", "i1", "c1"); err != nil {
@@ -26,7 +27,7 @@ func TestBotsFillAndFinishEveryGame(t *testing.T) {
 				continue
 			}
 			started = true
-			for _, mv := range botMoves(r.game, 0) { // the human, seat 0
+			for _, mv := range games.BotMoves(r.game, 0) { // the human, seat 0
 				if r.game.Act(0, json.RawMessage(mv)) == nil {
 					r.afterMove()
 					break
