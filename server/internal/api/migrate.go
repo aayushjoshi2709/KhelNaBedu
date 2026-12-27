@@ -93,6 +93,18 @@ func Migrate(db *sql.DB) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS devices_uid ON devices (uid)`); err != nil {
 		return err
 	}
+	// Coins and the looks bought with them: see shop.go.
+	if _, err := tx.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS coins INTEGER NOT NULL DEFAULT 0,
+		ADD COLUMN IF NOT EXISTS frame TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS owned (
+		uid BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		item TEXT NOT NULL,
+		bought TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (uid, item))`); err != nil {
+		return err
+	}
 	// recent: who a player last finished a game with, newest first on Home.
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS recent (
 		a BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

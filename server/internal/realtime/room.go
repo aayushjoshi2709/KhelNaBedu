@@ -39,6 +39,7 @@ type Member struct {
 	Inst  string `json:"inst"` // server instance holding the connection
 	Conn  string `json:"conn"` // connection id, so a stale socket cannot evict a fresh one
 	Bot   bool   `json:"bot,omitempty"`
+	Frame string `json:"frame,omitempty"` // avatar frame, from the shop
 }
 
 // RoomState is one table. It is stored whole in Redis and holds no pointers
@@ -141,10 +142,11 @@ func (r *RoomState) snapshot() []byte {
 		Muted bool   `json:"muted"`
 		Away  bool   `json:"away"`
 		Bot   bool   `json:"bot,omitempty"`
+		Frame string `json:"frame,omitempty"`
 	}
 	members := make([]pub, len(r.Members))
 	for i, m := range r.Members {
-		members[i] = pub{m.ID, m.Name, m.Voice, m.Muted, m.Away != 0, m.Bot}
+		members[i] = pub{m.ID, m.Name, m.Voice, m.Muted, m.Away != 0, m.Bot, m.Frame}
 	}
 	var game json.RawMessage
 	if r.game != nil {

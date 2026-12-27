@@ -110,7 +110,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	var hash, last string
 	var streak int
 	err := a.db.QueryRow(`SELECT id, username, pass, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE lower(username) = lower($1)`,
-		strings.TrimSpace(c.Username)).Scan(&u.ID, &u.Name, &hash, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus)
+		strings.TrimSpace(c.Username)).Scan(&u.ID, &u.Name, &hash, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame)
 	u.progress(streak, last)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(c.Password)) != nil {
 		fail(w, 401, "Wrong username or password")

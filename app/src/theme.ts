@@ -41,6 +41,16 @@ export const ART_LINE = 'rgba(255,255,255,0.24)';
 export const FACE = ['#A792FF', '#7FAEFF', '#6FD0DD', '#6FD6AE', '#E58AD0', '#F58BA8'];
 
 // A person keeps one colour wherever they are listed outside a game.
+// Avatar frames from the shop, by the ids the server sells (shop.go).
+export const FRAMES: Record<string, { ring: string; outer?: string }> = {
+  violet: { ring: '#B18CFF' },
+  sky: { ring: FACE[1] },
+  mint: { ring: FACE[3] },
+  berry: { ring: FACE[4] },
+  gold: { ring: '#FFC83D' },
+  double: { ring: '#FFC83D', outer: '#FFC83D' },
+};
+
 export const colorOf = (id: number) => FACE[Math.abs(id) % FACE.length];
 
 export const MAX_W = 480;

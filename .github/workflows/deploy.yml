@@ -66,11 +66,20 @@ jobs:
             HostName ${{ secrets.SSH_HOST }}
             User ${{ secrets.SSH_USER }}
             IdentityFile ~/.ssh/deploy
+            ConnectTimeout 20
+            ConnectionAttempts 3
+            ServerAliveInterval 15
           CONF
 
       - name: Copy images to the server
         run: |
-          docker save khelnabedu-server:$TAG khelnabedu-web:$TAG | gzip | ssh server 'gunzip | k3s ctr images import -'
+          docker save khelnabedu-server:$TAG khelnabedu-web:$TAG | gzip > /tmp/images.tar.gz
+          # The link to the server drops now and then, so try a few times.
+          for try in 1 2 3 4; do
+            if ssh server 'gunzip | k3s ctr images import -' < /tmp/images.tar.gz; then exit 0; fi
+            echo "copy failed (try $try), waiting"; sleep 20
+          done
+          exit 1
 
       - name: Roll out
         run: |

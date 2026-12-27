@@ -9,7 +9,7 @@ import { Icon, type IconName } from '../icons';
 import { disablePush, enablePush, onPushTap, pushState, type PushState } from '../push';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, C, colorOf, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
-import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission } from '../types';
+import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission, Shop } from '../types';
 import { Avatar, Btn, ConnBar, IconTile, Sheet, ui, Tap } from '../ui';
 
 type Props = {
@@ -69,6 +69,20 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       .catch((e) => setPw((p) => ({ ...p, busy: false, err: e.message })));
   };
   const [leaders, setLeaders] = useState<User[]>([]);
+  const [shopOpen, setShopOpen] = useState(false);
+  const [shop, setShop] = useState<Shop | null>(null);
+  const openShop = () => {
+    setShopOpen(true);
+    api<Shop>('/api/shop', undefined, token).then(setShop).catch(() => notify('Could not load the shop'));
+  };
+  const shopDo = (what: 'buy' | 'wear', id: string) => {
+    api<Shop>(`/api/shop/${what}`, { id }, token)
+      .then((v) => {
+        setShop(v);
+        refreshUser();
+      })
+      .catch((e) => notify(e?.message || 'That did not work'));
+  };
   const [week, setWeek] = useState<{ id: number; name: string; games: number; wins: number }[]>([]);
   const [code, setCode] = useState('');
   const [joinOpen, setJoinOpen] = useState(false);
@@ -507,7 +521,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 <Icon name="controller-classic" size={150} color="rgba(255,255,255,0.10)" />
               </View>
               <View style={s.ring}>
-                <Avatar name={user.name} color={colorOf(user.id)} size={72} />
+                <Avatar name={user.name} color={colorOf(user.id)} size={72} frame={user.frame} />
               </View>
               <Text style={[ui.h1, { color: ON_ART }]}>{user.name}</Text>
               <Text style={{ color: ON_ART_DIM, fontSize: 14, fontWeight: '800' }}>
@@ -536,6 +550,15 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 <Text style={[ui.caption, { color: ON_ART_DIM }]}>Day streak</Text>
               </View>
             </View>
+
+            <Tap style={({ pressed }) => [ui.card, s.coinRow, pressed && { opacity: 0.85 }]} onPress={openShop} accessibilityRole="button" accessibilityLabel="Open the frame shop">
+              <IconTile icon="circle-multiple" tint={C.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h2}>{user.coins ?? 0} coins</Text>
+                <Text style={ui.dim}>Every game earns coins. Spend them on avatar frames.</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={C.dim} />
+            </Tap>
 
             {week.length > 1 && (
               <>
@@ -769,6 +792,31 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
         <Btn big label="Got it" onPress={closeWelcome} />
       </Sheet>
 
+      <Sheet visible={shopOpen} onClose={() => setShopOpen(false)}>
+        <Text style={ui.h1}>Avatar frames</Text>
+        <Text style={ui.dim}>You have {shop?.coins ?? user.coins ?? 0} coins. Friends see your frame at the table.</Text>
+        <View style={s.shopGrid}>
+          {(shop?.items ?? []).map((it) => {
+            const wearing = shop?.frame === it.id;
+            const short = it.price - (shop?.coins ?? 0);
+            return (
+              <Tap
+                key={it.id}
+                disabled={!it.owned && short > 0}
+                onPress={() => shopDo(it.owned ? 'wear' : 'buy', wearing ? '' : it.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`${it.name}, ${it.owned ? (wearing ? 'wearing, tap to take off' : 'tap to wear') : `${it.price} coins`}`}
+                style={({ pressed }) => [s.shopItem, wearing && { borderColor: C.accent }, pressed && { opacity: 0.8 }]}>
+                <Avatar name={user.name} color={colorOf(user.id)} size={56} frame={it.id} />
+                <Text style={s.shopName} numberOfLines={1}>{it.name}</Text>
+                <Text style={[s.shopPrice, !it.owned && short > 0 && { color: C.mute }]}>
+                  {wearing ? 'Wearing' : it.owned ? 'Wear' : short > 0 ? `${short} more coins` : `Buy · ${it.price}`}
+                </Text>
+              </Tap>
+            );
+          })}
+        </View>
+      </Sheet>
       <Sheet visible={logoutAsk} onClose={() => setLogoutAsk(false)}>
         <Text style={ui.h1}>Log out?</Text>
         <Text style={ui.dim}>You will need your username and password to come back.</Text>
@@ -1020,6 +1068,11 @@ const s = StyleSheet.create({
   profile: { alignItems: 'center', gap: 8, paddingVertical: 20, borderRadius: 20, backgroundColor: '#5B3FE0', borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
   ring: { padding: 4, borderRadius: 44, backgroundColor: 'rgba(255,255,255,0.9)' },
   stats: { flexDirection: 'row', gap: 12 },
+  coinRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  shopGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12, marginTop: 8 },
+  shopItem: { width: '31.5%', alignItems: 'center', gap: 6, paddingVertical: 12, paddingHorizontal: 4, borderRadius: 16, borderWidth: 1, borderColor: C.line, backgroundColor: C.card },
+  shopName: { color: C.text, fontSize: 14, fontWeight: '700' },
+  shopPrice: { color: C.accent, fontSize: 12, fontWeight: '800' },
   stat: { flex: 1, backgroundColor: C.card, borderRadius: 16, paddingVertical: 16, paddingHorizontal: 4, alignItems: 'center', gap: 2, borderWidth: 1, borderColor: ART_LINE },
   statNum: { color: ON_ART, fontSize: 32, fontWeight: '900' },
   leader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10 },

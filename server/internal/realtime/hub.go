@@ -82,6 +82,7 @@ type Hub struct {
 	// notify pushes to a player's phones; false when they have none. nil in tests.
 	Notify   func(to, from int64, kind, title, body string, data map[string]any) bool
 	Blocked  func(uid int64, others []int64) bool
+	Frame    func(uid int64) string // the avatar frame a player wears; nil in tests
 	ps       *redis.PubSub
 	draining atomic.Bool
 	conns    sync.WaitGroup
@@ -638,6 +639,10 @@ func (c *Client) enter(id string) error {
 	id = strings.ToUpper(strings.TrimSpace(id))
 	c.exit(true)
 	c.hub.attach(c, id) // subscribe first so nothing published is missed
+	frame := ""
+	if c.hub.Frame != nil {
+		frame = c.hub.Frame(c.id)
+	}
 	r, err := c.hub.update(id, func(r *RoomState) error {
 		if c.hub.Blocked != nil && r.member(c.id) == nil {
 			var others []int64
@@ -650,7 +655,13 @@ func (c *Client) enter(id string) error {
 				return errBlocked
 			}
 		}
-		return r.join(c.id, c.name, c.hub.inst, c.cid)
+		if err := r.join(c.id, c.name, c.hub.inst, c.cid); err != nil {
+			return err
+		}
+		if m := r.member(c.id); m != nil {
+			m.Frame = frame
+		}
+		return nil
 	})
 	if err != nil {
 		c.hub.detach(c, id)

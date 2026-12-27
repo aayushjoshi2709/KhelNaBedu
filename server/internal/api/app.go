@@ -39,10 +39,13 @@ type User struct {
 	Today   bool `json:"today"`   // already played today
 	Gain    int  `json:"gain"`    // XP from the last finished game
 	Bonus   int  `json:"bonus"`   // the lucky part of that
+	// Coins are earned with XP and spent in the shop: see shop.go.
+	Coins int    `json:"coins"`
+	Frame string `json:"frame"` // the avatar frame being worn, "" for none
 }
 
 // progressCols are selected after the other user columns and read by progress.
-const progressCols = `, xp, streak, coalesce(last_play::text, ''), last_gain, last_bonus`
+const progressCols = `, xp, streak, coalesce(last_play::text, ''), last_gain, last_bonus, coins, frame`
 
 // progress fills the derived progress fields from the stored ones.
 func (u *User) progress(streak int, last string) {
@@ -71,6 +74,7 @@ func New(db *sql.DB, rdb *redis.Client, secret []byte) *App {
 	a.hub.AreFriends = a.areFriends
 	a.hub.Notify = a.notify
 	a.hub.Blocked = a.blockedWith
+	a.hub.Frame = a.frameOf
 	return a
 }
 
@@ -106,6 +110,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/verify/resend", a.resendCode)
 	mux.HandleFunc("POST /api/push/register", a.pushRegister)
 	mux.HandleFunc("POST /api/push/unregister", a.pushUnregister)
+	mux.HandleFunc("GET /api/shop", a.authed(a.shop))
+	mux.HandleFunc("POST /api/shop/buy", a.authed(a.shopBuy))
+	mux.HandleFunc("POST /api/shop/wear", a.authed(a.shopWear))
 	mux.HandleFunc("GET /ws", a.ws)
 	return cors(mux)
 }
@@ -180,7 +187,7 @@ func (a *App) user(id int64) (User, error) {
 	var last string
 	var streak int
 	err := a.db.QueryRow(`SELECT id, username, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE id = $1`, id).
-		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus)
+		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame)
 	u.progress(streak, last)
 	return u, err
 }

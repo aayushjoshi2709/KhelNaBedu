@@ -164,7 +164,7 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 			continue
 		}
 		r.gain += missionXP(day, was, now)
-		if _, err := tx.Exec(`UPDATE users SET played = played + $7, wins = wins + $2, xp = xp + $3, streak = $4,
+		if _, err := tx.Exec(`UPDATE users SET played = played + $7, wins = wins + $2, xp = xp + $3, coins = coins + $3, streak = $4,
 			last_play = $5::date, last_gain = $3, last_bonus = $6 WHERE id = $1`, id, w, r.gain, r.streak, day, r.bonus, p); err != nil {
 			tx.Rollback()
 			continue

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from './text';
 import { Icon, type IconName } from './icons';
-import { C, MAX_W } from './theme';
+import { C, FRAMES, MAX_W } from './theme';
 
 // A short tick on Android when something is pressed. iOS has no short
 // vibration without a native module, and the web has none at all.
@@ -77,10 +77,27 @@ export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, b
   );
 }
 
-export function Avatar({ name, color, size = 36, style }: { name: string; color: string; size?: number; style?: StyleProp<ViewStyle> }) {
+// `frame` is a shop frame id: a coloured ring drawn inside the avatar's own
+// size, so a framed avatar takes the same room as a plain one.
+export function Avatar({ name, color, size = 36, style, frame }: { name: string; color: string; size?: number; style?: StyleProp<ViewStyle>; frame?: string }) {
+  const f = frame ? FRAMES[frame] : undefined;
+  const w = Math.max(2, Math.round(size * 0.07));
+  const face = (d: number) => (
+    <View style={[{ width: d, height: d, borderRadius: d, backgroundColor: color }, s.center, !f && style]}>
+      <Text style={{ color: '#14162b', fontWeight: '900', fontSize: d * 0.42 }}>{name[0]?.toUpperCase()}</Text>
+    </View>
+  );
+  if (!f) return face(size);
+  const gap = f.outer ? w : 0;
   return (
-    <View style={[{ width: size, height: size, borderRadius: size, backgroundColor: color }, s.center, style]}>
-      <Text style={{ color: '#14162b', fontWeight: '900', fontSize: size * 0.42 }}>{name[0]?.toUpperCase()}</Text>
+    <View style={[{ width: size, height: size, borderRadius: size, borderWidth: w, borderColor: f.ring, backgroundColor: C.bg }, s.center, style]}>
+      {f.outer ? (
+        <View style={[{ width: size - 2 * w - 2, height: size - 2 * w - 2, borderRadius: size, borderWidth: gap, borderColor: f.outer }, s.center]}>
+          {face(size - 4 * w - 6)}
+        </View>
+      ) : (
+        face(size - 2 * w - 4)
+      )}
     </View>
   );
 }

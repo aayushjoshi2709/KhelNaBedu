@@ -72,7 +72,7 @@ reading of them.
    - Credentials still needed from the owner: an Expo account and project id,
      a Firebase project's FCM key for Android, an Apple push key (paid Apple
      developer account) for iOS.
-6. Coins and cosmetics.
+6. Coins and cosmetics. **Built** (coins from every game, avatar frames in a shop on Me; stickers in table chat).
 7. Weekly friends leaderboard. **Built.** Ranks by games played, not wins, so
    showing up is what counts; starts again every Monday (goal gradient: the
    gap to the friend above is always small and fresh).

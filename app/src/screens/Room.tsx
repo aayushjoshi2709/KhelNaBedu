@@ -9,6 +9,7 @@ const LONG_AD_EVERY = 3;
 let gamesEnded = 0;
 import { GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
 import { Icon } from '../icons';
+import { EMOJI, STICKERS, Sticker, chatPreview, stickerCode, stickerOf } from '../stickers';
 import { useCountdown } from '../games/shared';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, ON_ART, ON_ART_DIM, C, MAX_W, SEAT } from '../theme';
@@ -240,7 +241,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
             return (
               <Tap key={m.id} disabled={m.id === user.id || !!m.bot} onPress={() => setWho(m)} accessibilityRole="button" accessibilityLabel={`${m.name}. Open player card`} style={[s.member, m.away && { opacity: 0.4 }]}>
                 <View style={[s.ring, live && { borderColor: C.good }, playing && g.turn === seat && seat >= 0 && { borderColor: C.accent }]}>
-                  <Avatar name={m.name} color={SEAT[(seat >= 0 ? seat : i) % SEAT.length]} size={44} />
+                  <Avatar name={m.name} color={SEAT[(seat >= 0 ? seat : i) % SEAT.length]} size={44} frame={m.frame} />
                   {!auto && m.id === room.host && (
                     <View style={s.crown}>
                       <Icon name="crown" size={13} color={C.accent} />
@@ -295,6 +296,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                         <Icon name="star-four-points" size={16} color={C.onAccent} />
                         <Text style={s.xpText}>+{user.gain} XP</Text>
                       </View>
+                      <Text style={s.lucky}>+{user.gain} coins</Text>
                       {!!user.bonus && <Text style={s.lucky}>Lucky bonus +{user.bonus}</Text>}
                       <View style={s.lvlTrack}>
                         <View style={[s.lvlFill, { width: `${levelPct}%` }]} />
@@ -445,13 +447,29 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
               <Tap style={s.peek} onPress={() => setChatOpen(true)} accessibilityRole="button" accessibilityLabel="Open chat">
                 <Text style={s.peekText} numberOfLines={1}>
                   <Text style={{ fontWeight: '800' }}>{last.name}: </Text>
-                  {last.text}
+                  {chatPreview(last.text)}
                 </Text>
               </Tap>
             )}
             {emojiOpen && (
-              <View style={s.emojiRow}>
-                {['👍', '😂', '👏', '🔥', '😮', '🙌'].map((e) => (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.stickerRow}>
+                {Object.keys(STICKERS).map((id) => (
+                  <Tap
+                    key={id}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Send sticker: ${STICKERS[id].label}`}
+                    onPress={() => {
+                      conn.send({ t: 'chat', text: stickerCode(id) });
+                      setEmojiOpen(false);
+                    }}>
+                    <Sticker id={id} size={56} />
+                  </Tap>
+                ))}
+              </ScrollView>
+            )}
+            {emojiOpen && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={s.emojiRow}>
+                {EMOJI.map((e) => (
                   <Tap
                     key={e}
                     style={s.react}
@@ -464,7 +482,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                     <Text style={{ fontSize: 24 }}>{e}</Text>
                   </Tap>
                 ))}
-              </View>
+              </ScrollView>
             )}
             <View style={s.dock}>
               <View style={s.field}>
@@ -561,6 +579,15 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
             }
             const mine = m.from === user.id;
             const idx = room.members.findIndex((x) => x.id === m.from);
+            const st = stickerOf(m.text);
+            if (st) {
+              return (
+                <View key={i} style={{ alignSelf: mine ? 'flex-end' : 'flex-start', gap: 2 }}>
+                  {!mine && <Text style={[s.msgName, { color: SEAT[Math.max(0, idx) % SEAT.length] }]}>{m.name}</Text>}
+                  <Sticker id={st} />
+                </View>
+              );
+            }
             return (
               <View key={i} style={[s.bubble, mine ? s.bubbleMine : s.bubbleTheirs]}>
                 {!mine && <Text style={[s.msgName, { color: SEAT[Math.max(0, idx) % SEAT.length] }]}>{m.name}</Text>}
@@ -589,7 +616,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         {who && !blockAsk && (
           <>
             <View style={{ alignItems: 'center', gap: 8 }}>
-              <Avatar name={who.name} color={SEAT[Math.max(0, room.members.findIndex((x) => x.id === who.id)) % SEAT.length]} size={64} />
+              <Avatar name={who.name} color={SEAT[Math.max(0, room.members.findIndex((x) => x.id === who.id)) % SEAT.length]} size={64} frame={who.frame} />
               <Text style={ui.h1}>{who.name}</Text>
             </View>
             {tie(who.id) === 'friend' && <Text style={[ui.dim, { textAlign: 'center' }]}>You are friends</Text>}
@@ -728,7 +755,8 @@ const s = StyleSheet.create({
   callLeave: { color: C.bad, fontSize: 14, fontWeight: '800' },
   peek: { paddingVertical: 6, paddingHorizontal: 4 },
   peekText: { color: C.dim, fontSize: 14 },
-  emojiRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
+  emojiRow: { flexDirection: 'row', gap: 8, paddingVertical: 6 },
+  stickerRow: { flexDirection: 'row', gap: 8, paddingTop: 8 },
   unread: { position: 'absolute', top: 6, right: 6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.accent },
   react: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center' },
   chatRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
