@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { C } from '../theme';
@@ -98,12 +99,12 @@ export function Verify({ user, token, onDone, onLogout }: { user: User; token: s
 const s = StyleSheet.create({
   wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '22%', paddingBottom: 24 },
   box: { width: '100%', maxWidth: 380, gap: 16 },
-  label: { color: C.dim, fontSize: 13, fontWeight: '700', marginLeft: 4 },
+  label: { color: C.dim, fontSize: 14, fontWeight: '700', marginLeft: 4 },
   code: {
     backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, color: C.text, height: 64, fontSize: 32,
     fontWeight: '800', textAlign: 'center', letterSpacing: 8,
   },
-  err: { color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 },
-  note: { color: C.good, fontSize: 13, fontWeight: '600', marginLeft: 4 },
-  link: { color: C.dim, fontSize: 13, fontWeight: '700' },
+  err: { color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 },
+  note: { color: C.good, fontSize: 14, fontWeight: '600', marginLeft: 4 },
+  link: { color: C.dim, fontSize: 14, fontWeight: '700' },
 });

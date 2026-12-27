@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../text';
 import { C, SEAT } from '../theme';
 
 // Every game screen gets the server's public state `g`, the viewer's player
@@ -62,8 +63,8 @@ const s = StyleSheet.create({
     flexDirection: 'row', gap: 6, alignItems: 'center', borderWidth: 1.5, borderRadius: 20,
     paddingHorizontal: 12, paddingVertical: 4, backgroundColor: C.card, maxWidth: 150,
   },
-  chipName: { color: C.text, fontSize: 13, flexShrink: 1 },
-  chipScore: { color: C.accent, fontWeight: '800', fontSize: 15 },
+  chipName: { color: C.text, fontSize: 14, flexShrink: 1 },
+  chipScore: { color: C.accent, fontWeight: '800', fontSize: 16 },
   barBack: { height: 6, borderRadius: 3, backgroundColor: C.line, overflow: 'hidden' },
   barFill: { height: 6, backgroundColor: C.accent },
 });

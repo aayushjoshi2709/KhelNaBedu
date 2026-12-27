@@ -1,5 +1,6 @@
 import { Tap } from '../ui';
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '../text';
 import { C, SEAT } from '../theme';
 import { Scores, type GameProps } from './shared';
 

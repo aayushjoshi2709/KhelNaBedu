@@ -1,4 +1,5 @@
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from '../text';
 import { Icon } from '../icons';
 import { C, SEAT } from '../theme';
 import { Btn, ui, Tap } from '../ui';
@@ -164,25 +165,25 @@ const s = StyleSheet.create({
   center: { alignItems: 'center' },
   progress: { flexDirection: 'row', gap: 4, justifyContent: 'center' },
   pip: { flex: 1, maxWidth: 28, height: 4, borderRadius: 2, backgroundColor: C.line },
-  question: { color: C.text, fontSize: 22, fontWeight: '800', textAlign: 'center', marginVertical: 6 },
+  question: { color: C.text, fontSize: 24, fontWeight: '800', textAlign: 'center', marginVertical: 6 },
   option: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: C.card, borderRadius: 16, borderWidth: 1.5, borderColor: C.line,
     paddingHorizontal: 16, minHeight: 64, borderBottomWidth: 3,
   },
-  optionText: { color: C.text, fontSize: 15, fontWeight: '700', flex: 1 },
+  optionText: { color: C.text, fontSize: 16, fontWeight: '700', flex: 1 },
   dots: { flexDirection: 'row', gap: 4 },
   who: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
-  whoText: { color: '#14162b', fontWeight: '900', fontSize: 13 },
-  hint: { color: C.dim, textAlign: 'center', fontSize: 15, fontWeight: '600', minHeight: 20 },
-  tally: { color: C.mute, textAlign: 'center', fontSize: 13, fontWeight: '700' },
+  whoText: { color: '#14162b', fontWeight: '900', fontSize: 14 },
+  hint: { color: C.dim, textAlign: 'center', fontSize: 16, fontWeight: '600', minHeight: 20 },
+  tally: { color: C.mute, textAlign: 'center', fontSize: 14, fontWeight: '700' },
   big: { color: C.accent, fontSize: 44, fontWeight: '900' },
   cardFace: {
     backgroundColor: C.cardHi, borderRadius: 20, borderWidth: 1.5, padding: 20, gap: 12, minHeight: 190, justifyContent: 'center',
     borderBottomWidth: 4,
   },
-  cardText: { color: C.text, fontSize: 22, fontWeight: '800', lineHeight: 28 },
+  cardText: { color: C.text, fontSize: 24, fontWeight: '800', lineHeight: 28 },
   choice: {
     flex: 1, height: 120, borderRadius: 20, borderWidth: 2, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center', gap: 6,
   },
-  choiceText: { color: C.text, fontSize: 17, fontWeight: '800' },
+  choiceText: { color: C.text, fontSize: 18, fontWeight: '800' },
 });

@@ -1,8 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold, Poppins_800ExtraBold, useFonts } from '@expo-google-fonts/poppins';
 import { disablePush } from './src/push';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StatusBar as RNStatusBar, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
+import { Text } from './src/text';
 import { InterstitialHost } from './src/ads';
 import { api } from './src/api';
 import { Paywall } from './src/Paywall';
@@ -18,6 +20,7 @@ import type { ChatMsg, GameInfo, IceServer, Room as RoomT, User } from './src/ty
 
 export default function App() {
   const [booting, setBooting] = useState(true);
+  const [fontsReady] = useFonts({ Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold, Poppins_800ExtraBold });
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [conn, setConn] = useState<Conn | null>(null);
@@ -150,7 +153,7 @@ export default function App() {
         <Btn kind="text" label="Log out" onPress={() => { setElsewhere(false); logout(); }} />
       </View>
     );
-  } else if (booting) {
+  } else if (booting || !fontsReady) {
     screen = <ActivityIndicator color={C.accent} style={{ flex: 1 }} />;
   } else if (user && token && !verified) {
     screen = <Verify user={user} token={token} onDone={setUser} onLogout={logout} />;
@@ -246,5 +249,5 @@ const s = StyleSheet.create({
     paddingHorizontal: 16, paddingVertical: 12, maxWidth: '90%',
   },
   elsewhere: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, padding: 32, maxWidth: 420, alignSelf: 'center' },
-  toastText: { color: C.text, fontSize: 15, fontWeight: '600', textAlign: 'center' },
+  toastText: { color: C.text, fontSize: 16, fontWeight: '600', textAlign: 'center' },
 });

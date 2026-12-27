@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Text, TextInput, View } from 'react-native';
+import { View } from 'react-native';
+import { Text, TextInput } from '../text';
 import { C, SEAT } from '../theme';
 import { Btn, ui, Tap } from '../ui';
 import { Scores, TimeBar, useCountdown, type GameProps } from './shared';
@@ -20,7 +21,7 @@ export function Quiz({ g, me, names, act }: GameProps) {
         Question {g.num} of {g.total}
       </Text>
       {!g.reveal && <TimeBar left={left} total={12} />}
-      <Text style={{ color: C.text, fontSize: 22, fontWeight: '700' }}>{g.q}</Text>
+      <Text style={{ color: C.text, fontSize: 24, fontWeight: '700' }}>{g.q}</Text>
       {g.opts.map((opt: string, i: number) => {
         const chosen = g.reveal ? g.picks[me] === i : pick === i;
         const color = g.reveal ? (i === g.correct ? C.good : chosen ? C.bad : C.line) : chosen ? C.accent : C.line;
@@ -30,7 +31,7 @@ export function Quiz({ g, me, names, act }: GameProps) {
             disabled={locked}
             onPress={() => (setPick(i), act({ a: i }))}
             style={{ borderWidth: 2, borderColor: color, borderRadius: 10, padding: 12, backgroundColor: C.card }}>
-            <Text style={{ color: C.text, fontSize: 15 }}>{opt}</Text>
+            <Text style={{ color: C.text, fontSize: 16 }}>{opt}</Text>
           </Tap>
         );
       })}
@@ -58,12 +59,12 @@ export function Scramble({ g, me, names, act }: GameProps) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginVertical: 8 }}>
         {(g.reveal ? g.answer : g.letters).split('').map((ch: string, i: number) => (
           <View key={i} style={[{ width: 38, height: 46, borderRadius: 8, backgroundColor: g.reveal ? C.good : C.accent }, center]}>
-            <Text style={{ fontSize: 22, fontWeight: '900', color: '#1a1300' }}>{ch}</Text>
+            <Text style={{ fontSize: 24, fontWeight: '900', color: '#1a1300' }}>{ch}</Text>
           </View>
         ))}
       </View>
       {g.reveal ? (
-        <Text style={{ color: C.text, textAlign: 'center', fontSize: 15 }}>
+        <Text style={{ color: C.text, textAlign: 'center', fontSize: 16 }}>
           {g.lastWin < 0 ? 'Nobody got it' : g.lastWin === me ? 'You got it first!' : `${names[g.lastWin]} got it first`}
         </Text>
       ) : (
@@ -109,7 +110,7 @@ export function Tambola({ g, me, names, act, width }: GameProps) {
         </View>
         <View>
           <Text style={ui.dim}>{g.called.length} of 90 called</Text>
-          <Text style={{ color: C.text, fontSize: 15 }}>{g.called.slice(-7, -1).reverse().join('  ') || 'First number soon…'}</Text>
+          <Text style={{ color: C.text, fontSize: 16 }}>{g.called.slice(-7, -1).reverse().join('  ') || 'First number soon…'}</Text>
         </View>
       </View>
       <Text style={ui.dim}>{me >= 0 ? 'Your ticket' : `${names[0]}'s ticket`}</Text>
@@ -118,7 +119,7 @@ export function Tambola({ g, me, names, act, width }: GameProps) {
           const hit = g.called.includes(n);
           return (
             <View key={n} style={[{ width: cell, height: cell * 0.72, borderWidth: 1, borderColor: C.line, backgroundColor: hit ? C.good : C.card }, center]}>
-              <Text style={{ fontSize: 17, fontWeight: '800', color: hit ? '#04281e' : C.text }}>{n}</Text>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: hit ? '#04281e' : C.text }}>{n}</Text>
             </View>
           );
         })}
@@ -128,7 +129,7 @@ export function Tambola({ g, me, names, act, width }: GameProps) {
           const by: number = g.claims[key];
           return by >= 0 ? (
             <View key={key} style={{ borderRadius: 8, paddingVertical: 8, paddingHorizontal: 12, backgroundColor: C.card, borderWidth: 1, borderColor: SEAT[by] }}>
-              <Text style={{ color: C.dim, fontSize: 13 }}>
+              <Text style={{ color: C.dim, fontSize: 14 }}>
                 {label}: {by === me ? 'you' : names[by]}
               </Text>
             </View>
@@ -174,7 +175,7 @@ export function RPS({ g, me, names, act }: GameProps) {
           ))}
         </View>
       )}
-      <Text style={{ color: C.text, textAlign: 'center', fontSize: 15, minHeight: 20 }}>
+      <Text style={{ color: C.text, textAlign: 'center', fontSize: 16, minHeight: 20 }}>
         {g.reveal ? result : picked ? 'Waiting for the other player…' : me >= 0 ? 'Pick your move' : ''}
       </Text>
     </View>

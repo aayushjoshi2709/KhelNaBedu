@@ -1,4 +1,5 @@
-import { Text, View } from 'react-native';
+import { View } from 'react-native';
+import { Text } from '../text';
 import { C, SEAT } from '../theme';
 import { Btn, Tap } from '../ui';
 import type { GameProps } from './shared';
@@ -54,7 +55,7 @@ export function Snakes({ g, me, names, act, width }: GameProps) {
   return (
     <View style={{ gap: 12 }}>
       <View style={{ width: size, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>{cells}</View>
-      <Text style={{ color: C.dim, textAlign: 'center', fontSize: 13 }}>
+      <Text style={{ color: C.dim, textAlign: 'center', fontSize: 14 }}>
         {waiting.length ? `At the start: ${waiting.map((i: number) => (i === me ? 'you' : names[i])).join(', ')}` : ' '}
         {g.msg === 'ladder' ? '  ·  Up the ladder!' : g.msg === 'snake' ? '  ·  Bitten by a snake!' : g.msg === 'over' ? '  ·  Needs the exact number' : ''}
       </Text>
@@ -162,7 +163,7 @@ export function Ludo({ g, me, act, width }: GameProps) {
         {squares}
         {tokens}
       </View>
-      <Text style={{ color: mine && g.phase === 'move' ? C.accent : C.dim, textAlign: 'center', fontSize: 13 }}>
+      <Text style={{ color: mine && g.phase === 'move' ? C.accent : C.dim, textAlign: 'center', fontSize: 14 }}>
         {mine && g.phase === 'move' ? 'Tap a highlighted token to move it' : note ?? ' '}
       </Text>
       <Dice value={g.dice} canRoll={mine && g.phase === 'roll'} onRoll={() => act({ roll: true })} />

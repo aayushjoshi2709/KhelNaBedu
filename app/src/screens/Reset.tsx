@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { C } from '../theme';
 import type { User } from '../types';
@@ -131,8 +132,8 @@ const s = StyleSheet.create({
   wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '22%', paddingBottom: 24 },
   box: { width: '100%', maxWidth: 380, gap: 16 },
   field: { gap: 6 },
-  label: { color: C.dim, fontSize: 13, fontWeight: '700', marginLeft: 4 },
-  hint: { color: C.mute, fontSize: 13, marginLeft: 4 },
-  err: { color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 },
+  label: { color: C.dim, fontSize: 14, fontWeight: '700', marginLeft: 4 },
+  hint: { color: C.mute, fontSize: 14, marginLeft: 4 },
+  err: { color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 },
   bad: { borderColor: C.bad },
 });

@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput, type InputRef } from '../text';
 import { api } from '../api';
 import { Reset } from './Reset';
 import { appleAvailable } from '../appleSignIn';
@@ -25,8 +26,8 @@ export function Auth({ onAuth }: Props) {
   const [busy, setBusy] = useState(false);
 
   const [touched, setTouched] = useState({ e: false, u: false, p: false });
-  const userRef = useRef<React.ComponentRef<typeof TextInput>>(null);
-  const passRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const userRef = useRef<InputRef>(null);
+  const passRef = useRef<InputRef>(null);
   const reg = mode === 'register';
   const name = username.trim();
   const nameOk = /^[A-Za-z0-9_]{3,16}$/.test(name);
@@ -224,16 +225,16 @@ const PROVIDERS: { id: Provider; icon: IconName; color: string }[] = [
 const s = StyleSheet.create({
   orRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 },
   orLine: { flex: 1, height: 1, backgroundColor: C.line },
-  orText: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  orText: { color: C.mute, fontSize: 14, fontWeight: '700' },
   social: {
     height: 52, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.card,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12,
   },
-  socialText: { color: C.text, fontSize: 15, fontWeight: '700' },
+  socialText: { color: C.text, fontSize: 16, fontWeight: '700' },
   fieldBox: { gap: 6 },
-  label: { color: C.dim, fontSize: 13, fontWeight: '700', marginLeft: 4 },
-  hint: { color: C.mute, fontSize: 13, marginLeft: 4 },
-  fieldErr: { color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 },
+  label: { color: C.dim, fontSize: 14, fontWeight: '700', marginLeft: 4 },
+  hint: { color: C.mute, fontSize: 14, marginLeft: 4 },
+  fieldErr: { color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 },
   bad: { borderColor: C.bad },
   wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '16%', paddingBottom: 24 },
   box: { width: '100%', maxWidth: 380, gap: 12 },
@@ -243,15 +244,15 @@ const s = StyleSheet.create({
     borderWidth: 1, borderColor: C.line, borderBottomWidth: 3, borderBottomColor: C.edge,
   },
   logo: { color: C.text, fontSize: 40, fontWeight: '900', textAlign: 'center', letterSpacing: -0.5 },
-  tag: { color: C.dim, fontSize: 15, textAlign: 'center', marginBottom: 16 },
+  tag: { color: C.dim, fontSize: 16, textAlign: 'center', marginBottom: 16 },
   seg: { flexDirection: 'row', backgroundColor: C.card, borderRadius: 12, padding: 4, borderWidth: 1, borderColor: C.line },
   segItem: { flex: 1, height: 38, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: C.hi },
-  segText: { color: C.mute, fontWeight: '700', fontSize: 15 },
+  segText: { color: C.mute, fontWeight: '700', fontSize: 16 },
   focus: { borderColor: C.violet },
   show: { position: 'absolute', right: 14, top: 0, bottom: 0, justifyContent: 'center' },
-  showText: { color: C.violet, fontWeight: '700', fontSize: 13 },
+  showText: { color: C.violet, fontWeight: '700', fontSize: 14 },
   error: { backgroundColor: C.badTint, borderRadius: 10, padding: 12 },
-  errorText: { color: C.bad, fontSize: 13, fontWeight: '600' },
-  foot: { color: C.mute, fontSize: 13, textAlign: 'center', marginTop: 4 },
+  errorText: { color: C.bad, fontSize: 14, fontWeight: '600' },
+  foot: { color: C.mute, fontSize: 14, textAlign: 'center', marginTop: 4 },
 });

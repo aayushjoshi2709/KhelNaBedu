@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, Vibration, View,
-  type PressableProps, type StyleProp, type ViewStyle,
-} from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { Text } from './text';
 import { Icon, type IconName } from './icons';
 import { C, MAX_W } from './theme';
 
@@ -67,7 +65,7 @@ export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, b
           numberOfLines={1}
           style={[
             s.label,
-            small && { fontSize: 13 },
+            small && { fontSize: 14 },
             kind === 'primary' && { color: C.onAccent },
             kind === 'text' && { color: C.violet },
             kind === 'danger' && { color: C.bad },
@@ -154,17 +152,18 @@ export const ui = StyleSheet.create({
     borderBottomWidth: 3, borderBottomColor: C.edge,
   },
   // Spacing scale: 2, 4, 6, 8, 12, 16, 20, 24, 32. Cards pad 16, rows gap 12.
-  // Type scale: 11 caption, 13 small, 15 body, 17 title, 22 heading, 32 display.
+  // Type scale: 12 caption, 14 small, 16 body, 18 title, 24 heading, 34 display,
+  // all in Poppins (see text.tsx).
   // Only text inputs use 16 (iOS zooms the page on smaller inputs), and game
   // pieces (dice, hands, big numerals) are sized as pictures, not text.
-  display: { color: C.text, fontSize: 32, fontWeight: '900' },
-  h1: { color: C.text, fontSize: 22, fontWeight: '800' },
-  h2: { color: C.text, fontSize: 17, fontWeight: '700' },
-  body: { color: C.text, fontSize: 15, fontWeight: '500' },
-  dim: { color: C.dim, fontSize: 13, fontWeight: '500' },
-  caption: { color: C.mute, fontSize: 11, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },
+  display: { color: C.text, fontSize: 34, fontWeight: '900' },
+  h1: { color: C.text, fontSize: 24, fontWeight: '800' },
+  h2: { color: C.text, fontSize: 18, fontWeight: '700' },
+  body: { color: C.text, fontSize: 16, fontWeight: '600' },
+  dim: { color: C.dim, fontSize: 14, fontWeight: '600' },
+  caption: { color: C.mute, fontSize: 12, fontWeight: '700', letterSpacing: 0.8, textTransform: 'uppercase' },
   pill: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4, alignSelf: 'flex-start' },
-  pillText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.5 },
+  pillText: { fontSize: 12, fontWeight: '800', letterSpacing: 0.5 },
 });
 
 const s = StyleSheet.create({
@@ -175,7 +174,7 @@ const s = StyleSheet.create({
   primary: { backgroundColor: C.accent, borderBottomWidth: 3, borderBottomColor: C.accentEdge },
   ghost: { backgroundColor: C.cardHi, borderWidth: 1, borderColor: C.line },
   danger: { backgroundColor: C.badTint },
-  label: { color: C.text, fontWeight: '800', fontSize: 15 },
+  label: { color: C.text, fontWeight: '800', fontSize: 16 },
   backdrop: { flex: 1, backgroundColor: 'rgba(4,6,16,0.72)' },
   sheet: {
     backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingBottom: 24,
@@ -183,6 +182,6 @@ const s = StyleSheet.create({
     marginTop: -24,
   },
   conn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 8 },
-  connText: { fontSize: 13, fontWeight: '800' },
+  connText: { fontSize: 14, fontWeight: '800' },
   grab: { width: 40, height: 4, borderRadius: 2, backgroundColor: C.lineHi, alignSelf: 'center', marginBottom: 6 },
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ComponentRef, type MutableRefObject } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Text, TextInput } from '../text';
 import { Banner, showInterstitial, showLongAd } from '../ads';
 
 // Every third finished game shows the long full-screen ad instead of the
@@ -12,7 +13,7 @@ import { useCountdown } from '../games/shared';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, ON_ART, ON_ART_DIM, C, MAX_W, SEAT } from '../theme';
 import { api } from '../api';
-import type { ChatMsg, FriendList, GameInfo, IceServer, Member, Room as RoomT, User } from '../types';
+import type { ChatMsg, FriendList, GameInfo, IceServer, Member, Mission, Room as RoomT, User } from '../types';
 import { Avatar, Btn, IconTile, Sheet, ui, ConnBar, Tap } from '../ui';
 import { Voice } from '../voice';
 
@@ -146,6 +147,17 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     return () => clearTimeout(t);
   }, [over]);
   const earned = over && (user.xp ?? 0) > xpBefore.current;
+  // The end of a game also shows what is closest: the level bar, and the
+  // open mission that needs the least to finish.
+  const [nextUp, setNextUp] = useState<Mission | null>(null);
+  useEffect(() => {
+    if (!earned) return setNextUp(null);
+    api<Mission[]>('/api/missions', undefined, token)
+      .then((ms) => setNextUp(ms.filter((m) => !m.done).sort((a, b) => a.goal - a.have - (b.goal - b.have))[0] ?? null))
+      .catch(() => {});
+  }, [earned]);
+  const span = Math.max(1, (user.nextAt ?? 1) - (user.levelAt ?? 0));
+  const levelPct = Math.min(100, Math.max(4, (((user.xp ?? 0) - (user.levelAt ?? 0)) / span) * 100));
   useEffect(() => {
     if (!over || user.adFree) return;
     gamesEnded++;
@@ -284,10 +296,22 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                         <Text style={s.xpText}>+{user.gain} XP</Text>
                       </View>
                       {!!user.bonus && <Text style={s.lucky}>Lucky bonus +{user.bonus}</Text>}
+                      <View style={s.lvlTrack}>
+                        <View style={[s.lvlFill, { width: `${levelPct}%` }]} />
+                      </View>
                       <Text style={ui.dim}>
-                        Level {user.level} · {(user.nextAt ?? 0) - (user.xp ?? 0)} XP to the next
+                        {(user.nextAt ?? 0) - (user.xp ?? 0)} XP to level {(user.level ?? 1) + 1}
                         {user.streak ? ` · ${user.streak} day streak` : ''}
                       </Text>
+                      {nextUp && (
+                        <View style={s.nextUp}>
+                          <Icon name="target" size={16} color={C.dim} />
+                          <Text style={s.nextUpText} numberOfLines={1}>
+                            {nextUp.text}: {nextUp.have} of {nextUp.goal}
+                          </Text>
+                          <Text style={s.nextUpXp}>+{nextUp.xp} XP</Text>
+                        </View>
+                      )}
                     </View>
                   )}
                   {auto ? (
@@ -437,7 +461,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                       conn.send({ t: 'chat', text: e });
                       setEmojiOpen(false);
                     }}>
-                    <Text style={{ fontSize: 22 }}>{e}</Text>
+                    <Text style={{ fontSize: 24 }}>{e}</Text>
                   </Tap>
                 ))}
               </View>
@@ -622,8 +646,8 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.card, borderRadius: 999, paddingHorizontal: 12,
     borderWidth: 1, borderColor: C.line,
    minHeight: 44 },
-  codeLabel: { color: C.mute, fontSize: 11, fontWeight: '800', letterSpacing: 0.8 },
-  code: { color: C.text, fontWeight: '900', letterSpacing: 1.5, fontSize: 15 },
+  codeLabel: { color: C.mute, fontSize: 12, fontWeight: '800', letterSpacing: 0.8 },
+  code: { color: C.text, fontWeight: '900', letterSpacing: 1.5, fontSize: 16 },
   row: { flexDirection: 'row', gap: 8 },
   members: { gap: 6, paddingVertical: 2 },
   member: { alignItems: 'center', width: 76 },
@@ -633,50 +657,55 @@ const s = StyleSheet.create({
     position: 'absolute', bottom: -1, right: -1, width: 18, height: 18, borderRadius: 9, alignItems: 'center',
     justifyContent: 'center', borderWidth: 2, borderColor: C.bg,
   },
-  memberName: { color: C.dim, fontSize: 13, fontWeight: '600', marginTop: 2, maxWidth: 76 },
+  memberName: { color: C.dim, fontSize: 14, fontWeight: '600', marginTop: 2, maxWidth: 76 },
   invite: {
     width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: C.lineHi, borderStyle: 'dashed', alignItems: 'center',
     justifyContent: 'center', margin: 4,
   },
-  inviteText: { color: C.dim, fontSize: 22, fontWeight: '700' },
+  inviteText: { color: C.dim, fontSize: 24, fontWeight: '700' },
   stage: { paddingTop: 4, paddingBottom: 12, gap: 12 },
   statusRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  gameTitle: { color: C.dim, fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  gameTitle: { color: C.dim, fontSize: 16, fontWeight: '700', flexShrink: 1 },
   status: {
     flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.cardHi, borderRadius: 999, paddingHorizontal: 12,
     height: 30, flexShrink: 1,
   },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  statusText: { color: C.text, fontWeight: '800', fontSize: 13, flexShrink: 1 },
+  statusText: { color: C.text, fontWeight: '800', fontSize: 14, flexShrink: 1 },
   result: { alignItems: 'center', gap: 4, paddingVertical: 16 },
-  earned: { alignItems: 'center', gap: 4, marginVertical: 8 },
+  earned: { alignSelf: 'stretch', alignItems: 'center', gap: 8, marginVertical: 8 },
   xpPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 16, paddingVertical: 6 },
-  xpText: { color: C.onAccent, fontSize: 17, fontWeight: '900' },
-  lucky: { color: C.accent, fontSize: 13, fontWeight: '800' },
+  xpText: { color: C.onAccent, fontSize: 18, fontWeight: '900' },
+  lvlTrack: { alignSelf: 'stretch', height: 8, borderRadius: 4, backgroundColor: C.cardHi, overflow: 'hidden' },
+  lvlFill: { height: 8, borderRadius: 4, backgroundColor: C.accent },
+  nextUp: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: C.line },
+  nextUpText: { flex: 1, color: C.text, fontSize: 14, fontWeight: '700' },
+  nextUpXp: { color: C.accent, fontSize: 14, fontWeight: '800' },
+  lucky: { color: C.accent, fontSize: 14, fontWeight: '800' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
   cover: { borderRadius: 24, padding: 24, alignItems: 'center', gap: 8, overflow: 'hidden', borderWidth: 1, borderColor: ART_LINE, marginTop: 8 },
   coverMark: { position: 'absolute', right: -40, bottom: -40 },
   coverName: { color: ON_ART, fontSize: 26, fontWeight: '900', textAlign: 'center', marginTop: 8 },
-  coverDesc: { color: ON_ART_DIM, fontSize: 15, lineHeight: 21, textAlign: 'center' },
+  coverDesc: { color: ON_ART_DIM, fontSize: 16, lineHeight: 22, textAlign: 'center' },
   coverPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, marginTop: 4 },
-  coverPillText: { color: ON_ART, fontSize: 13, fontWeight: '800' },
+  coverPillText: { color: ON_ART, fontSize: 14, fontWeight: '800' },
   change: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, alignSelf: 'stretch', minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.55)', marginTop: 12 },
-  changeText: { color: ON_ART, fontSize: 15, fontWeight: '800' },
+  changeText: { color: ON_ART, fontSize: 16, fontWeight: '800' },
   game: {
     width: '32%', alignItems: 'center', gap: 4, backgroundColor: C.card, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 4,
     borderWidth: 2, borderColor: ART_LINE, minHeight: 112,
   },
   gameOn: { borderColor: ON_ART },
-  gameName: { color: ON_ART, fontWeight: '700', fontSize: 13, textAlign: 'center', lineHeight: 17 },
-  gameMeta: { color: ON_ART_DIM, fontSize: 11, fontWeight: '700' },
+  gameName: { color: ON_ART, fontWeight: '700', fontSize: 14, textAlign: 'center', lineHeight: 17 },
+  gameMeta: { color: ON_ART_DIM, fontSize: 12, fontWeight: '700' },
   waiting: { alignItems: 'center', gap: 4, paddingVertical: 24, marginTop: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   botTag: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: C.cardHi, borderRadius: 6, paddingHorizontal: 4, paddingVertical: 1, marginTop: 1 },
-  botText: { color: C.dim, fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
+  botText: { color: C.dim, fontSize: 12, fontWeight: '800', letterSpacing: 0.4 },
   count: { color: C.accent, fontSize: 48, fontWeight: '900', marginTop: 6 },
-  ready: { color: C.mute, fontSize: 13, fontWeight: '600', marginTop: 4 },
+  ready: { color: C.mute, fontSize: 14, fontWeight: '600', marginTop: 4 },
   hangup: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.badTint, alignItems: 'center', justifyContent: 'center' },
-  hangupText: { color: C.bad, fontWeight: '900', fontSize: 13 },
+  hangupText: { color: C.bad, fontWeight: '900', fontSize: 14 },
   dock: {
     flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, marginHorizontal: -16, paddingHorizontal: 12,
   },
@@ -695,10 +724,10 @@ const s = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: -16, paddingHorizontal: 16, paddingVertical: 8,
     backgroundColor: C.goodTint,
   },
-  callText: { color: C.text, fontSize: 13, fontWeight: '700', flex: 1 },
-  callLeave: { color: C.bad, fontSize: 13, fontWeight: '800' },
+  callText: { color: C.text, fontSize: 14, fontWeight: '700', flex: 1 },
+  callLeave: { color: C.bad, fontSize: 14, fontWeight: '800' },
   peek: { paddingVertical: 6, paddingHorizontal: 4 },
-  peekText: { color: C.dim, fontSize: 13 },
+  peekText: { color: C.dim, fontSize: 14 },
   emojiRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 },
   unread: { position: 'absolute', top: 6, right: 6, width: 9, height: 9, borderRadius: 5, backgroundColor: C.accent },
   react: { width: 44, height: 44, borderRadius: 22, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center' },
@@ -706,7 +735,7 @@ const s = StyleSheet.create({
   bubble: { maxWidth: '82%', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 8 },
   bubbleMine: { alignSelf: 'flex-end', backgroundColor: C.violetTint, borderBottomRightRadius: 4 },
   bubbleTheirs: { alignSelf: 'flex-start', backgroundColor: C.cardHi, borderBottomLeftRadius: 4 },
-  msg: { color: C.text, fontSize: 15 },
-  msgName: { fontWeight: '800', fontSize: 11, marginBottom: 1 },
-  system: { color: C.mute, fontSize: 11, fontWeight: '600', textAlign: 'center' },
+  msg: { color: C.text, fontSize: 16 },
+  msgName: { fontWeight: '800', fontSize: 12, marginBottom: 1 },
+  system: { color: C.mute, fontSize: 12, fontWeight: '600', textAlign: 'center' },
 });

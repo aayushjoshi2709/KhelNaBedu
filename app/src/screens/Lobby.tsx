@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { Banner } from '../ads';
 import { gameIcon, SOCIAL } from '../games';
@@ -509,7 +510,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 <Avatar name={user.name} color={colorOf(user.id)} size={72} />
               </View>
               <Text style={[ui.h1, { color: ON_ART }]}>{user.name}</Text>
-              <Text style={{ color: ON_ART_DIM, fontSize: 13, fontWeight: '800' }}>
+              <Text style={{ color: ON_ART_DIM, fontSize: 14, fontWeight: '800' }}>
                 Level {user.level ?? 1} · {(user.nextAt ?? 50) - (user.xp ?? 0)} XP to level {(user.level ?? 1) + 1}
               </Text>
               <View style={[s.bar, { width: '60%', alignSelf: 'center', backgroundColor: 'rgba(255,255,255,0.25)' }]}>
@@ -803,7 +804,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
           onChangeText={(v) => setPw((p) => ({ ...p, next: v, err: '' }))}
           accessibilityLabel="New password"
         />
-        {!!pw.err && <Text style={{ color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 }}>{pw.err}</Text>}
+        {!!pw.err && <Text style={{ color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 }}>{pw.err}</Text>}
         <Btn big label="Save new password" busy={pw.busy} disabled={pw.next.length < 6} onPress={changePw} />
         <Btn kind="text" label="Cancel" onPress={() => setPwOpen(false)} />
       </Sheet>
@@ -842,7 +843,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
           returnKeyType="send"
           accessibilityLabel="Friend's username"
         />
-        {!!addErr && <Text style={{ color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 }}>{addErr}</Text>}
+        {!!addErr && <Text style={{ color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 }}>{addErr}</Text>}
         <Btn big label="Send request" disabled={addName.trim().length === 0} onPress={addByName} />
       </Sheet>
 
@@ -978,11 +979,11 @@ const s = StyleSheet.create({
   step: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   page: { padding: 16, paddingTop: 16, gap: 12, width: '100%', maxWidth: MAX_W, alignSelf: 'center' },
   offline: { backgroundColor: C.badTint, paddingVertical: 4, alignItems: 'center' },
-  offlineText: { color: C.bad, fontSize: 13, fontWeight: '800' },
-  hello: { color: C.dim, fontSize: 15, fontWeight: '700' },
+  offlineText: { color: C.bad, fontSize: 14, fontWeight: '800' },
+  hello: { color: C.dim, fontSize: 16, fontWeight: '700' },
   progressRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: C.line },
   levelBox: { width: 84, gap: 6, alignItems: 'flex-end' },
-  levelText: { color: C.text, fontSize: 13, fontWeight: '800' },
+  levelText: { color: C.text, fontSize: 14, fontWeight: '800' },
   bar: { height: 6, borderRadius: 3, backgroundColor: C.hi, overflow: 'hidden', alignSelf: 'stretch' },
   barFill: { height: 6, borderRadius: 3, backgroundColor: C.accent },
   hero: { backgroundColor: '#5B3FE0', borderRadius: 20, padding: 16, borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
@@ -1001,21 +1002,21 @@ const s = StyleSheet.create({
     width: '48.4%', borderRadius: 18, paddingVertical: 16, paddingHorizontal: 4, gap: 4, alignItems: 'center', borderWidth: 1,
     borderColor: ART_LINE, overflow: 'hidden',
   },
-  gridName: { color: C.text, fontSize: 15, fontWeight: '800', textAlign: 'center', marginTop: 6 },
-  chev: { color: C.mute, fontSize: 22, fontWeight: '800' },
-  count: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  gridName: { color: C.text, fontSize: 16, fontWeight: '800', textAlign: 'center', marginTop: 6 },
+  chev: { color: C.mute, fontSize: 24, fontWeight: '800' },
+  count: { color: C.mute, fontSize: 14, fontWeight: '700' },
   nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 4, marginTop: 6 },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
   nudgeAct: { color: C.violet, fontSize: 14, fontWeight: '700' },
-  nudgeText: { color: C.dim, fontSize: 15, fontWeight: '600', flex: 1 },
+  nudgeText: { color: C.dim, fontSize: 16, fontWeight: '600', flex: 1 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 24, borderRadius: 16, borderWidth: 1, borderColor: C.line, borderStyle: 'dashed' },
   roomMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  seatText: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  seatText: { color: C.mute, fontSize: 14, fontWeight: '700' },
   joinPill: {
     backgroundColor: C.accent, borderRadius: 10, height: 36, paddingHorizontal: 16, justifyContent: 'center',
     borderBottomWidth: 3, borderBottomColor: C.accentEdge,
   },
-  joinText: { color: C.onAccent, fontWeight: '800', fontSize: 13 },
+  joinText: { color: C.onAccent, fontWeight: '800', fontSize: 14 },
   profile: { alignItems: 'center', gap: 8, paddingVertical: 20, borderRadius: 20, backgroundColor: '#5B3FE0', borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
   ring: { padding: 4, borderRadius: 44, backgroundColor: 'rgba(255,255,255,0.9)' },
   stats: { flexDirection: 'row', gap: 12 },
@@ -1024,9 +1025,9 @@ const s = StyleSheet.create({
   leader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10 },
   leaderMe: { backgroundColor: C.violetTint },
   rank: { width: 24, alignItems: 'center' },
-  rankNum: { color: C.mute, fontWeight: '800', fontSize: 15, textAlign: 'center' },
-  leaderName: { color: C.text, flex: 1, fontWeight: '600', fontSize: 15 },
-  wins: { color: C.dim, fontSize: 13, fontWeight: '700' },
+  rankNum: { color: C.mute, fontWeight: '800', fontSize: 16, textAlign: 'center' },
+  leaderName: { color: C.text, flex: 1, fontWeight: '600', fontSize: 16 },
+  wins: { color: C.dim, fontSize: 14, fontWeight: '700' },
   sticky: { width: '100%', maxWidth: MAX_W, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 8 },
   tabs: {
     flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, paddingTop: 6, paddingBottom: 6,
@@ -1034,7 +1035,7 @@ const s = StyleSheet.create({
   },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 52 },
   onFriend: { width: 88, alignItems: 'center', gap: 2 },
-  onName: { color: C.text, fontSize: 13, fontWeight: '700', maxWidth: 88, marginTop: 4 },
+  onName: { color: C.text, fontSize: 14, fontWeight: '700', maxWidth: 88, marginTop: 4 },
   mDot: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: C.lineHi, alignItems: 'center', justifyContent: 'center' },
   mRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.cardHi, borderRadius: 14, padding: 12 },
   mXp: { backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
@@ -1042,11 +1043,11 @@ const s = StyleSheet.create({
   fstreak: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2 },
   fstreakText: { color: C.onAccent, fontSize: 12, fontWeight: '900' },
   fstreakBox: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'stretch', backgroundColor: C.cardHi, borderRadius: 12, padding: 12, marginTop: 8 },
-  onState: { color: C.good, fontSize: 11, fontWeight: '600' },
+  onState: { color: C.good, fontSize: 12, fontWeight: '600' },
   favBadge: { position: 'absolute', right: -4, top: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
   onDot: { position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, backgroundColor: C.good, borderWidth: 2, borderColor: C.card },
   tabIcon: { width: 56, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  tabLabel: { color: C.mute, fontSize: 11, fontWeight: '700' },
+  tabLabel: { color: C.mute, fontSize: 12, fontWeight: '700' },
   badge: { position: 'absolute', top: 3, right: 10, width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
   pickHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
   code: {

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Pressable, StyleSheet, View } from 'react-native';
+import { Text } from './text';
 import { C } from './theme';
 
 // Stand-ins shown where Google ads cannot run: the web build and Expo Go.
@@ -91,20 +92,20 @@ const s = StyleSheet.create({
     backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line,
   },
   tag: {
-    color: C.bg, backgroundColor: C.dim, fontSize: 11, fontWeight: '800', paddingHorizontal: 4,
+    color: C.bg, backgroundColor: C.dim, fontSize: 12, fontWeight: '800', paddingHorizontal: 4,
     paddingVertical: 1, borderRadius: 3, overflow: 'hidden', alignSelf: 'center',
   },
-  bannerText: { color: C.dim, fontSize: 13, flex: 1 },
-  link: { color: C.accent, fontSize: 13, fontWeight: '700' },
+  bannerText: { color: C.dim, fontSize: 14, flex: 1 },
+  link: { color: C.accent, fontSize: 14, fontWeight: '700' },
   backdrop: { flex: 1, backgroundColor: 'rgba(5,7,20,0.92)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   full: { backgroundColor: C.bg, padding: 0 },
   fullSheet: { flex: 1, maxWidth: 480, borderRadius: 0, backgroundColor: C.bg, justifyContent: 'center' },
   count: { color: C.accent, fontSize: 72, fontWeight: '900', textAlign: 'center' },
   sheet: { backgroundColor: C.card, borderRadius: 16, padding: 24, width: '100%', maxWidth: 360, gap: 12 },
-  title: { color: C.text, fontSize: 22, fontWeight: '800', textAlign: 'center' },
-  body: { color: C.dim, fontSize: 15, textAlign: 'center', marginBottom: 8 },
+  title: { color: C.text, fontSize: 24, fontWeight: '800', textAlign: 'center' },
+  body: { color: C.dim, fontSize: 16, textAlign: 'center', marginBottom: 8 },
   primary: { backgroundColor: C.accent, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
-  primaryText: { color: '#1a1300', fontWeight: '800', fontSize: 15 },
+  primaryText: { color: '#1a1300', fontWeight: '800', fontSize: 16 },
   secondary: { borderRadius: 10, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: C.line },
   secondaryText: { color: C.text, fontWeight: '600' },
 });

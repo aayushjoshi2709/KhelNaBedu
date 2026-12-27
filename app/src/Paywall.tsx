@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text } from './text';
 import { api } from './api';
 import { Icon } from './icons';
 import { C } from './theme';
@@ -63,10 +64,10 @@ const s = StyleSheet.create({
   badge: { width: 56, height: 56, borderRadius: 16, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center' },
   perk: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   tick: { width: 22, height: 22, borderRadius: 11, backgroundColor: C.goodTint, alignItems: 'center', justifyContent: 'center' },
-  tickText: { color: C.good, fontWeight: '900', fontSize: 13 },
+  tickText: { color: C.good, fontWeight: '900', fontSize: 14 },
   price: {
     flexDirection: 'row', alignItems: 'baseline', gap: 12, backgroundColor: C.cardHi, borderRadius: 16, paddingHorizontal: 16,
     paddingVertical: 12, marginVertical: 4,
   },
-  error: { color: C.bad, fontSize: 13, fontWeight: '600' },
+  error: { color: C.bad, fontSize: 14, fontWeight: '600' },
 });
