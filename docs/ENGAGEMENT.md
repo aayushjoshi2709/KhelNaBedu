@@ -1,0 +1,63 @@
+# Engagement design
+
+How the app gives people a reason to come back, and where each idea comes
+from. Written from what is known of the books below, not from a fresh
+reading of them.
+
+## The models
+
+| Source | Idea | What it means here |
+|---|---|---|
+| Nir Eyal, *Hooked* | A habit is a loop: trigger, action, variable reward, investment | Each visit must end with the user having put something in that makes the next visit better |
+| BJ Fogg, *Tiny Habits* | Behaviour happens when motivation, ability and a prompt meet | Make the action one tap; put the prompt where the user already looks |
+| Skinner, variable-ratio schedules | Rewards that vary hold attention longer than fixed ones | Some of the reward after a game is not predictable |
+| Kivetz, goal-gradient effect | People speed up as they near a goal | Always show how close the next level is |
+| Kahneman, peak-end rule | A session is remembered by its best moment and its end | The end of a game shows what was earned |
+| Cialdini, *Influence* | Reciprocity and social proof | Invites and friend activity are the strongest prompts |
+| Duhigg, *The Power of Habit* | Cue, routine, reward | One fixed daily cue: the streak |
+
+## The loop
+
+1. **Trigger.** Outside the app: a friend's invite, later a push message
+   ("Priya is online", "your streak ends tonight"). Inside the app: the
+   streak line on Home says whether today's game is still owed.
+2. **Action.** One tap: "Find someone to play with", "Play again", or
+   accepting an invite. Nothing to set up first.
+3. **Variable reward.** Three kinds, as *Hooked* names them:
+   - of the tribe: who you get matched with, what they say on voice;
+   - of the hunt: XP after every game, with a lucky bonus about one game
+     in four;
+   - of the self: levels, wins, a longer streak.
+4. **Investment.** Friends added, streak length, level. Each makes leaving
+   cost more and the next session better.
+
+## Rules for XP and streaks
+
+| Event | XP |
+|---|---|
+| Finished a game | 10 |
+| Won it | +10 |
+| A friend was at the table | +5 |
+| First game of the day | +5 per streak day, up to 7 days |
+| Lucky bonus, about 1 game in 4 | +5 to +25 |
+
+- Level n starts at 50 × (n − 1)² XP: 0, 50, 200, 450, 800 …
+- The streak counts days in a row with at least one finished game. Days
+  are Indian time. Missing a day resets it to 1 on the next game.
+
+## Limits kept on purpose
+
+- No fake scarcity, no countdown that punishes, no rewards for inviting
+  people who did not ask. A streak ending is said once, plainly.
+- Rewards are tied to playing with people, which is what the app is for,
+  not to opening the app or watching ads.
+
+## Build order
+
+1. XP, levels, daily streak (this file's rules). **Built.**
+2. Play again with the same person; recent players on Home. **Built.**
+3. Friend streaks (days played together). **Built.**
+4. Daily missions. **Built.**
+5. Push messages (needs a native rebuild and push credentials).
+6. Coins and cosmetics.
+7. Weekly friends leaderboard.

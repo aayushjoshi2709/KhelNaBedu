@@ -1,0 +1,111 @@
+import { rtc } from './rtc';
+import type { IceServer } from './types';
+
+type Peer = { pc: any; queued: any[]; ready: boolean };
+
+// Voice chat for one table: a direct audio connection to every other member
+// who has voice on. The backend only relays the setup messages.
+//
+// Between any two members the one with the lower user id makes the offer, so
+// both sides never call each other at once.
+export class Voice {
+  private peers = new Map<number, Peer>();
+  private stream: any = null;
+  on = false;
+
+  constructor(
+    private me: number,
+    private ice: IceServer[],
+    private signal: (to: number, data: object) => void,
+  ) {}
+
+  async start() {
+    if (!rtc.available) throw new Error(rtc.reason);
+    this.stream = await rtc.getMic();
+    this.on = true;
+  }
+
+  setMuted(muted: boolean) {
+    this.stream?.getAudioTracks().forEach((t: any) => (t.enabled = !muted));
+  }
+
+  stop() {
+    this.on = false;
+    for (const id of [...this.peers.keys()]) this.hangUp(id);
+    this.stream?.getTracks().forEach((t: any) => t.stop());
+    this.stream = null;
+  }
+
+  // Call whenever the room changes, with the ids of members who have voice on.
+  sync(talking: number[]) {
+    if (!this.on) return;
+    for (const id of talking) {
+      if (id !== this.me && !this.peers.has(id) && this.me < id) this.call(id);
+    }
+    for (const id of [...this.peers.keys()]) {
+      if (!talking.includes(id)) this.hangUp(id);
+    }
+  }
+
+  async handle(from: number, data: any) {
+    if (!this.on) return;
+    try {
+      const peer = this.peers.get(from) ?? this.connect(from);
+      if (data.sdp) {
+        await peer.pc.setRemoteDescription(rtc.description(data.sdp));
+        peer.ready = true;
+        for (const c of peer.queued.splice(0)) await peer.pc.addIceCandidate(rtc.candidate(c));
+        if (data.sdp.type === 'offer') {
+          const answer = await peer.pc.createAnswer();
+          await peer.pc.setLocalDescription(answer);
+          this.signal(from, { sdp: { type: answer.type, sdp: answer.sdp } });
+        }
+      } else if (data.ice) {
+        if (peer.ready) await peer.pc.addIceCandidate(rtc.candidate(data.ice));
+        else peer.queued.push(data.ice); // candidates can arrive before the offer
+      }
+    } catch (err) {
+      console.warn('voice: could not connect to', from, err);
+      this.hangUp(from);
+    }
+  }
+
+  private connect(id: number): Peer {
+    const pc = rtc.newPeer({ iceServers: this.ice });
+    const peer: Peer = { pc, queued: [], ready: false };
+    this.peers.set(id, peer);
+    this.stream.getTracks().forEach((t: any) => pc.addTrack(t, this.stream));
+    pc.addEventListener('icecandidate', (e: any) => {
+      if (e.candidate) this.signal(id, { ice: e.candidate.toJSON ? e.candidate.toJSON() : e.candidate });
+    });
+    pc.addEventListener('track', (e: any) => {
+      if (e.streams?.[0]) rtc.play(id, e.streams[0]);
+    });
+    pc.addEventListener('connectionstatechange', () => {
+      if (pc.connectionState === 'failed') this.hangUp(id);
+    });
+    return peer;
+  }
+
+  private async call(id: number) {
+    try {
+      const { pc } = this.connect(id);
+      const offer = await pc.createOffer({ offerToReceiveAudio: true });
+      await pc.setLocalDescription(offer);
+      this.signal(id, { sdp: { type: offer.type, sdp: offer.sdp } });
+    } catch (err) {
+      console.warn('voice: could not call', id, err);
+      this.hangUp(id);
+    }
+  }
+
+  private hangUp(id: number) {
+    const peer = this.peers.get(id);
+    if (!peer) return;
+    this.peers.delete(id);
+    try {
+      peer.pc.close();
+    } catch {}
+    rtc.stop(id);
+  }
+}

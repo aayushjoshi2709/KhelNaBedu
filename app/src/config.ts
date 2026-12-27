@@ -1,0 +1,42 @@
+import Constants from 'expo-constants';
+import { NativeModules, Platform } from 'react-native';
+
+// In production set EXPO_PUBLIC_API_URL to the load balancer's address. The
+// app never talks to a particular server instance.
+// In development it falls back to port 8080 on the machine running Expo.
+function devHost(): string {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.hostname;
+  // On a phone: the machine serving the JavaScript bundle (Expo, or Metro in a dev build).
+  const bundle: string | undefined = NativeModules.SourceCode?.scriptURL;
+  return Constants.expoConfig?.hostUri?.split(':')[0] ?? bundle?.match(/^https?:\/\/([^:/]+)/)?.[1] ?? 'localhost';
+}
+
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? `http://${devHost()}:8080`).replace(/\/$/, '');
+export const WS_URL = API_URL.replace(/^http/, 'ws');
+
+// AdMob ad unit ids. Unset means Google's test units are used.
+export const AD_UNITS = {
+  banner: Platform.select({
+    android: process.env.EXPO_PUBLIC_ADMOB_BANNER_ANDROID,
+    ios: process.env.EXPO_PUBLIC_ADMOB_BANNER_IOS,
+  }),
+  long: Platform.select({
+    android: process.env.EXPO_PUBLIC_ADMOB_LONG_ANDROID,
+    ios: process.env.EXPO_PUBLIC_ADMOB_LONG_IOS,
+  }),
+  interstitial: Platform.select({
+    android: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_ANDROID,
+    ios: process.env.EXPO_PUBLIC_ADMOB_INTERSTITIAL_IOS,
+  }),
+};
+
+// Sign-in with Google and Facebook. Unset means that button says it is not
+// set up yet. Google needs one OAuth client id per platform.
+export const SIGN_IN = {
+  google: Platform.select({
+    web: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB,
+    android: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID,
+    ios: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS,
+  }),
+  facebook: process.env.EXPO_PUBLIC_FACEBOOK_APP_ID,
+};

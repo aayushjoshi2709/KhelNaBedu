@@ -1,0 +1,77 @@
+import { WS_URL } from './config';
+
+type Handler = (msg: any) => void;
+
+// One live connection to the backend. It reconnects by itself and walks back
+// into the room it was in, which is also what happens when the server
+// instance it was on is scaled down (the server sends "reconnect").
+export class Conn {
+  private ws: WebSocket | null = null;
+  private stopped = false;
+  private retry = 0;
+  private rejoining = false;
+  room: string | null = null;
+
+  constructor(
+    private token: string,
+    private onMsg: Handler,
+    private onStatus: (online: boolean) => void,
+  ) {
+    this.open();
+  }
+
+  private open() {
+    if (this.stopped) return;
+    const ws = new WebSocket(`${WS_URL}/ws?token=${encodeURIComponent(this.token)}`);
+    this.ws = ws;
+    ws.onopen = () => {
+      this.retry = 0;
+      this.onStatus(true);
+      if (this.room) {
+        this.rejoining = true;
+        this.send({ t: 'join', room: this.room });
+      }
+    };
+    ws.onmessage = (e) => {
+      let m: any;
+      try {
+        m = JSON.parse(String(e.data));
+      } catch {
+        return;
+      }
+      if (m.t === 'reconnect') return ws.close();
+      // The account was opened on another device: stop, do not fight over it.
+      if (m.t === 'kicked') this.stopped = true;
+      if (m.t === 'joined') {
+        this.room = m.room;
+        this.rejoining = false;
+      } else if (m.t === 'left') {
+        this.room = null;
+      } else if (m.t === 'error' && this.rejoining) {
+        // The table went away while we were disconnected.
+        this.rejoining = false;
+        this.room = null;
+        this.onMsg({ t: 'left' });
+      }
+      this.onMsg(m);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.onStatus(false);
+      if (this.stopped) return;
+      const wait = Math.min(5000, 300 * 2 ** this.retry++);
+      setTimeout(() => this.open(), wait);
+    };
+    ws.onerror = () => ws.close();
+  }
+
+  send(m: object) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+  }
+
+  close() {
+    this.stopped = true;
+    this.ws?.close();
+  }
+}

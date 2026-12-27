@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "server",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd server && JWT_SECRET=dev-secret-change-me-please REDIS_URL=redis://localhost:6379/9 DEV_PURCHASES=1 PORT=8080 go run ."],
+      "port": 8080
+    },
+    {
+      "name": "app",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd app && npx expo start --web --port 8081"],
+      "port": 8081
+    }
+  ]
+}

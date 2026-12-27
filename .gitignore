@@ -1,0 +1,13 @@
+.DS_Store
+server/.env
+server/gameroom
+server/server
+app/android/
+app/ios/
+
+# Claude local settings
+.claude/settings.local.json
+
+# old template history of app/, kept as a local backup
+.app-git-backup/
+.claude/scheduled_tasks.lock

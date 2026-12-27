@@ -1,0 +1,175 @@
+# KhelNaBedu
+
+Game rooms with accounts, live voice and chat, and eleven games.
+
+- `server/` Go backend
+- `app/` React Native (Expo) client for Android, iOS and web
+
+## Run it locally
+
+Needs Go, Node, Postgres and Redis.
+
+```bash
+createdb gameroom
+cd server && JWT_SECRET=$(openssl rand -hex 32) DEV_PURCHASES=1 go run .
+cd app && npx expo start --web
+```
+
+Voice and Google ads use native modules, so on a phone they need a development
+build (`npx expo run:android`), not Expo Go. In the browser, voice works and ads
+are labelled placeholders.
+
+### Android
+
+Needs Android Studio (its bundled Java 21 and the SDK). With an emulator or phone connected:
+
+```bash
+cd app
+JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" npx expo run:android
+adb reverse tcp:8080 tcp:8080   # lets the device reach the local server
+```
+
+The first build takes about 8 minutes and creates `app/android/`.
+
+## How it scales
+
+Server instances hold only sockets. Everything else is shared:
+
+- **Postgres** has accounts, win counts and the ad-free flag.
+- **Redis** has every table (members, chat, full game state), saved with
+  optimistic locking so two instances cannot overwrite each other.
+- **Redis pub/sub** carries messages to whichever instances hold a table's
+  players, so players at one table can be on different instances.
+
+Run any number of instances behind a load balancer that supports WebSockets.
+Sticky sessions are not needed. Point the health check at `GET /healthz`.
+
+- **Scale down:** on SIGTERM an instance fails its health check, tells its
+  players to reconnect and exits. Seats are held for 20 seconds, so games carry on.
+- **Crash:** other instances notice the missing heartbeat within about 10
+  seconds, mark those players away, and free their seats after the grace period.
+- **Timers** (quiz clocks, Tambola draws) are driven by whichever instance has a
+  player at the table; the lock decides which one wins.
+
+## Play online
+
+Besides private tables (joined by code), players can be matched with strangers.
+`Find a game` or a game's `Play online` button seats the player at an online
+table of that game that is waiting, or opens a new one. Online tables have no
+host: the game starts by itself 5 seconds after enough players arrive, and a
+rematch starts 10 seconds after each game. Waiting tables are kept in one Redis
+set per game (`gr:mm:<game>`), so matching works across instances.
+
+If a player is still short of opponents after 6 seconds, computer players take
+the empty seats (`server/bots.go`). They are labelled BOT in the app, play
+legal but simple moves, leave when the last person leaves, and games against
+them do not count on the leaderboard.
+
+## Play with computer
+
+Every game except the three conversation games has "Play with computer". It
+opens a solo table (`Solo` in `server/room.go`): a bot sits down immediately,
+nobody else can join, and it is never listed or matched. Bots pick random
+legal moves; results against bots are not counted.
+
+## Friends
+
+Tap a player at a table to send a friend request; it becomes a friendship when
+they accept (`server/friends.go`, table `friends`). The Friends tab shows who
+is online and lets you join a friend's table. Online status is a short-lived
+Redis key per connected player (`gr:on:<user>`), refreshed every 5 seconds.
+
+From the Friends tab you can add someone by username, invite an online friend
+to play (it opens a private table and they get a popup), join a friend's
+table, or remove a friend. Invites are not stored: they reach a friend only
+while the app is open.
+
+## Email verification
+
+Sign-up needs an email. The server emails a 6-digit code (10 minutes, 5
+tries, resend after 30 seconds) and the account cannot open a table until it
+is confirmed. Set `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS`
+and `SMTP_FROM` to send real email. With no `SMTP_HOST` the code is only
+written to the server log, which is for development and must not ship.
+Accounts created before this feature count as verified.
+
+## Sign-in with Google, Apple and Facebook
+
+The start screen has "Continue with" buttons on both tabs. The app gets a
+token from the provider and posts it to `POST /api/oauth`; the server checks
+it with the provider and makes the account the first time. Each provider is
+off until its ids are set, and its button then says it is not set up yet.
+
+| Provider | Server | App |
+|---|---|---|
+| Google | `GOOGLE_CLIENT_IDS` (comma-separated: web, Android, iOS client ids) | `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB`, `_ANDROID`, `_IOS`; add the reversed iOS client id as a URL scheme in `app.json` |
+| Apple | `APPLE_CLIENT_IDS` (the iOS bundle id) | iOS only; needs the Sign in with Apple capability and a signing team |
+| Facebook | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `EXPO_PUBLIC_FACEBOOK_APP_ID`; add `fb<app id>` as a URL scheme in `app.json` |
+
+A Google or Apple sign-in whose verified email already has a confirmed
+account opens that account. Facebook emails are not trusted for this.
+
+## Passwords
+
+"Forgot password?" on the Log in tab emails a 6-digit code (same limits as
+sign-up) and takes the code with a new password. The answer is the same
+whether or not the account exists. "Change password" is in the Me tab.
+Accounts made before email was collected have no email and cannot reset.
+
+## Favourites and game invites
+
+Mark a friend as a favourite from their menu on the Friends tab. Favourites
+get a star and are listed first. A game's sheet on the Games tab lists the
+friends who are online and free: tap one to open a table on that game and
+invite them. Invites only reach friends who have the app open.
+
+## Ads
+
+A banner outside games, a short full-screen ad after a game, and a long
+full-screen ad after every third game (`LONG_AD_EVERY` in `Room.tsx`). On web
+the long ad is a placeholder with a 30-second countdown before Skip works. On
+phones it is an AdMob rewarded interstitial (`EXPO_PUBLIC_ADMOB_LONG_ANDROID`,
+`EXPO_PUBLIC_ADMOB_LONG_IOS`): Google decides its length and when it can be
+closed, and its policy does not allow covering an ad with our own timer.
+Accounts that paid to remove ads see none of these.
+
+### iOS
+
+`cd app/ios && LANG=en_US.UTF-8 pod install`, then `npx expo run:ios`.
+Without the UTF-8 locale CocoaPods fails on this machine.
+
+## Blocking and reports
+
+A player's card at the table has "Block or report" (`server/blocks.go`,
+tables `blocks` and `reports`). A blocked pair is never seated or matched
+together and cannot send friend requests; blocking also ends a friendship.
+Reports are only stored: there is no moderator screen yet, so someone has to
+read the `reports` table.
+
+## Tests
+
+```bash
+cd server && go test ./...
+go build -o /tmp/gameroom . && node scripts/e2e.mjs /tmp/gameroom
+```
+
+The second command starts three instances and checks cross-instance play,
+scale-down and a crash. It uses Redis database 9.
+
+## Not done yet
+
+- **Payments.** The paywall and `POST /api/purchase` exist, but there is no
+  Google Play / App Store billing and no receipt verification. The server only
+  grants ad-free when started with `DEV_PURCHASES=1`.
+- **Ad ids.** `app.json` and the app use Google's test ids. Set your AdMob app
+  ids in `app.json` and the `EXPO_PUBLIC_ADMOB_*` unit ids before release.
+- **TURN.** Voice is peer to peer. Without a TURN relay (`TURN_URL`) many
+  mobile-network users will not connect.
+- **Moderation.** No reporting, blocking or age gate.
+- **Rate limiting** on login and chat.
+
+## Adding a game
+
+1. Server: add a type in `server/games.go` implementing `Game`, and list it in `games`.
+   Keep hidden state in a field tagged `json:"secret"`.
+2. App: add a component in `app/src/games/` and register it in `index.tsx`.

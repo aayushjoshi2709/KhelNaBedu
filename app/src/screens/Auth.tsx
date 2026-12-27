@@ -1,0 +1,258 @@
+import type React from 'react';
+import { useRef, useState } from 'react';
+import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { api } from '../api';
+import { Reset } from './Reset';
+import { appleAvailable } from '../appleSignIn';
+import { PROVIDER_NAME, providerToken, type Provider } from '../social';
+import { Icon, type IconName } from '../icons';
+import { C, FACE } from '../theme';
+import type { User } from '../types';
+import { Btn, ui, Tap } from '../ui';
+
+type Props = { onAuth: (token: string, user: User) => void };
+
+const TILES: IconName[] = ['forum', 'dice-5', 'handshake', 'microphone', 'drama-masks'];
+
+export function Auth({ onAuth }: Props) {
+  const [mode, setMode] = useState<'login' | 'register'>('register');
+  const [email, setEmail] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [show, setShow] = useState(false);
+  const [focus, setFocus] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [touched, setTouched] = useState({ e: false, u: false, p: false });
+  const userRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const passRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const reg = mode === 'register';
+  const name = username.trim();
+  const nameOk = /^[A-Za-z0-9_]{3,16}$/.test(name);
+  const passOk = password.length >= 6;
+  // Logging in only needs both fields filled; the rules matter when creating.
+  const mail = email.trim();
+  const mailOk = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(mail);
+  const aboutMail = /email/i.test(error);
+  const mailErr = aboutMail ? error : reg && touched.e && mail.length > 0 && !mailOk ? 'Enter a real email address' : '';
+  const valid = reg ? mailOk && nameOk && passOk : name.length > 0 && password.length > 0;
+  // Errors sit under the field they are about. Server errors about the
+  // username go under the username, everything else under the password.
+  const aboutName = /username/i.test(error) && !/password/i.test(error) && !/email/i.test(error);
+  const userErr = aboutName ? error : reg && touched.u && name.length > 0 && !nameOk ? 'Use 3 to 16 letters, numbers or _' : '';
+  const aboutPass = /password/i.test(error);
+  const passErr = aboutPass ? error : reg && touched.p && password.length > 0 && !passOk ? 'Use at least 6 characters' : '';
+
+  const [reset, setReset] = useState(false);
+  const [social, setSocial] = useState<Provider | ''>('');
+  // The same three buttons sign a person up or log them in: a first-time
+  // sign-in makes the account.
+  const withProvider = async (p: Provider) => {
+    if (social || busy) return;
+    setSocial(p);
+    setError('');
+    try {
+      const t = await providerToken(p);
+      if (t) {
+        const res = await api<{ token: string; user: User }>('/api/oauth', { provider: p, token: t });
+        onAuth(res.token, res.user);
+      }
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setSocial('');
+    }
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api<{ token: string; user: User }>(`/api/${mode}`, reg ? { email: email.trim(), username: username.trim(), password } : { username: username.trim(), password });
+      onAuth(res.token, res.user);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (reset) return <Reset start={username.trim()} onAuth={onAuth} onBack={() => setReset(false)} />;
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
+        <View style={s.box}>
+          <View style={s.tiles}>
+            {TILES.map((t, i) => (
+              <View key={t} style={[s.tile, { transform: [{ rotate: `${(i - 2) * 5}deg` }, { translateY: Math.abs(i - 2) * 5 }] }]}>
+                <Icon name={t} size={26} color={FACE[i % FACE.length]} />
+              </View>
+            ))}
+          </View>
+          <Text style={s.logo}>
+            KhelNa<Text style={{ color: C.accent }}>Bedu</Text>
+          </Text>
+          <Text style={s.tag}>Play games. Make friends.</Text>
+
+          <View style={s.seg}>
+            {(['register', 'login'] as const).map((m) => (
+              <Tap key={m} style={[s.segItem, mode === m && s.segOn]} onPress={() => (setMode(m), setError(''), setTouched({ e: false, u: false, p: false }))}>
+                <Text style={[s.segText, mode === m && { color: C.text }]}>{m === 'register' ? 'New here' : 'Log in'}</Text>
+              </Tap>
+            ))}
+          </View>
+
+          {reg && (
+            <View style={s.fieldBox}>
+              <Text style={s.label}>Email</Text>
+              <TextInput
+                style={[ui.input, focus === 'e' && s.focus, !!mailErr && s.bad]}
+                placeholder="you@example.com"
+                placeholderTextColor={C.mute}
+                keyboardType="email-address"
+                inputMode="email"
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="email"
+                textContentType="emailAddress"
+                returnKeyType="next"
+                maxLength={254}
+                value={email}
+                onChangeText={(v) => (setEmail(v), setError(''))}
+                onSubmitEditing={() => userRef.current?.focus()}
+                blurOnSubmit={false}
+                onFocus={() => setFocus('e')}
+                onBlur={() => (setFocus(''), setTouched((t) => ({ ...t, e: true })))}
+                accessibilityLabel="Email"
+              />
+              {mailErr ? <Text style={s.fieldErr}>{mailErr}</Text> : <Text style={s.hint}>We send a code here to confirm it is you</Text>}
+            </View>
+          )}
+          <View style={s.fieldBox}>
+            <Text style={s.label}>Username</Text>
+            <TextInput
+              ref={userRef}
+              style={[ui.input, focus === 'u' && s.focus, !!userErr && s.bad]}
+              placeholder={reg ? 'Pick a username' : 'Your username'}
+              placeholderTextColor={C.mute}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete={reg ? 'username-new' : 'username'}
+              textContentType="username"
+              returnKeyType="next"
+              maxLength={16}
+              value={username}
+              onChangeText={(v) => (setUsername(v), setError(''))}
+              onSubmitEditing={() => passRef.current?.focus()}
+              blurOnSubmit={false}
+              onFocus={() => setFocus('u')}
+              onBlur={() => (setFocus(''), setTouched((t) => ({ ...t, u: true })))}
+              accessibilityLabel="Username"
+            />
+            {userErr ? <Text style={s.fieldErr}>{userErr}</Text> : reg ? <Text style={s.hint}>3 to 16 letters, numbers or _</Text> : null}
+          </View>
+          <View style={s.fieldBox}>
+            <Text style={s.label}>Password</Text>
+            <View>
+              <TextInput
+                ref={passRef}
+                style={[ui.input, { paddingRight: 70 }, focus === 'p' && s.focus, !!passErr && s.bad]}
+                placeholder={reg ? 'Make a password' : 'Your password'}
+                placeholderTextColor={C.mute}
+                secureTextEntry={!show}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete={reg ? 'new-password' : 'current-password'}
+                textContentType={reg ? 'newPassword' : 'password'}
+                returnKeyType="go"
+                maxLength={72}
+                value={password}
+                onChangeText={(v) => (setPassword(v), setError(''))}
+                onSubmitEditing={() => valid && submit()}
+                onFocus={() => setFocus('p')}
+                onBlur={() => (setFocus(''), setTouched((t) => ({ ...t, p: true })))}
+                accessibilityLabel="Password"
+              />
+              <Tap style={s.show} onPress={() => setShow(!show)} hitSlop={14} accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'}>
+                <Text style={s.showText}>{show ? 'Hide' : 'Show'}</Text>
+              </Tap>
+            </View>
+            {passErr ? <Text style={s.fieldErr}>{passErr}</Text> : reg ? <Text style={s.hint}>At least 6 characters</Text> : null}
+          </View>
+          {!!error && !aboutName && !aboutPass && !aboutMail && (
+            <View style={s.error}>
+              <Text style={s.errorText}>{error}</Text>
+            </View>
+          )}
+          <Btn big label={reg ? 'Create account' : 'Log in'} onPress={submit} busy={busy} disabled={!valid} />
+          {!reg && (
+            <Tap onPress={() => setReset(true)} hitSlop={12} style={{ alignSelf: 'center', paddingVertical: 6 }} accessibilityRole="button">
+              <Text style={s.showText}>Forgot password?</Text>
+            </Tap>
+          )}
+          <View style={s.orRow}>
+            <View style={s.orLine} />
+            <Text style={s.orText}>or</Text>
+            <View style={s.orLine} />
+          </View>
+          {PROVIDERS.filter((p) => p.id !== 'apple' || appleAvailable).map((p) => (
+            <Tap
+              key={p.id}
+              onPress={() => withProvider(p.id)}
+              disabled={!!social || busy}
+              accessibilityRole="button"
+              accessibilityLabel={`Continue with ${PROVIDER_NAME[p.id]}`}
+              style={({ pressed }) => [s.social, pressed && { backgroundColor: C.hi }, !!social && social !== p.id && { opacity: 0.5 }]}>
+              <Icon name={p.icon} size={22} color={p.color} />
+              <Text style={s.socialText}>{social === p.id ? 'Opening…' : `Continue with ${PROVIDER_NAME[p.id]}`}</Text>
+            </Tap>
+          ))}
+          <Text style={s.foot}>Free to play · No phone number needed</Text>
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
+  );
+}
+
+const PROVIDERS: { id: Provider; icon: IconName; color: string }[] = [
+  { id: 'google', icon: 'google', color: '#EA4335' },
+  { id: 'apple', icon: 'apple', color: '#FFFFFF' },
+  { id: 'facebook', icon: 'facebook', color: '#1877F2' },
+];
+
+const s = StyleSheet.create({
+  orRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginVertical: 2 },
+  orLine: { flex: 1, height: 1, backgroundColor: C.line },
+  orText: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  social: {
+    height: 52, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.card,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12,
+  },
+  socialText: { color: C.text, fontSize: 15, fontWeight: '700' },
+  fieldBox: { gap: 6 },
+  label: { color: C.dim, fontSize: 13, fontWeight: '700', marginLeft: 4 },
+  hint: { color: C.mute, fontSize: 13, marginLeft: 4 },
+  fieldErr: { color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 },
+  bad: { borderColor: C.bad },
+  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '16%', paddingBottom: 24 },
+  box: { width: '100%', maxWidth: 380, gap: 12 },
+  tiles: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 16 },
+  tile: {
+    width: 52, height: 52, borderRadius: 14, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: C.line, borderBottomWidth: 3, borderBottomColor: C.edge,
+  },
+  logo: { color: C.text, fontSize: 40, fontWeight: '900', textAlign: 'center', letterSpacing: -0.5 },
+  tag: { color: C.dim, fontSize: 15, textAlign: 'center', marginBottom: 16 },
+  seg: { flexDirection: 'row', backgroundColor: C.card, borderRadius: 12, padding: 4, borderWidth: 1, borderColor: C.line },
+  segItem: { flex: 1, height: 38, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  segOn: { backgroundColor: C.hi },
+  segText: { color: C.mute, fontWeight: '700', fontSize: 15 },
+  focus: { borderColor: C.violet },
+  show: { position: 'absolute', right: 14, top: 0, bottom: 0, justifyContent: 'center' },
+  showText: { color: C.violet, fontWeight: '700', fontSize: 13 },
+  error: { backgroundColor: C.badTint, borderRadius: 10, padding: 12 },
+  errorText: { color: C.bad, fontSize: 13, fontWeight: '600' },
+  foot: { color: C.mute, fontSize: 13, textAlign: 'center', marginTop: 4 },
+});

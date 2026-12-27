@@ -1,0 +1,997 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { api } from '../api';
+import { Banner } from '../ads';
+import { gameIcon, SOCIAL } from '../games';
+import { Icon, type IconName } from '../icons';
+import type { Conn } from '../socket';
+import { ART, ART_LINE, C, colorOf, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
+import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission } from '../types';
+import { Avatar, Btn, ConnBar, IconTile, Sheet, ui, Tap } from '../ui';
+
+type Props = {
+  user: User;
+  token: string;
+  conn: Conn;
+  notify: (msg: string) => void;
+  online: boolean;
+  games: GameInfo[];
+  onLogout: () => void;
+  onRemoveAds: () => void;
+  refreshUser: () => void;
+};
+
+type Tab = 'home' | 'games' | 'friends' | 'tables' | 'me';
+// Outline icon when idle, filled when selected, so the selected tab is told
+// by shape as well as colour.
+const TABS: { id: Tab; icon: IconName; on: IconName; label: string }[] = [
+  { id: 'home', icon: 'home-variant-outline', on: 'home-variant', label: 'Home' },
+  { id: 'games', icon: 'gamepad-variant-outline', on: 'gamepad-variant', label: 'Games' },
+  { id: 'friends', icon: 'account-group-outline', on: 'account-group', label: 'Friends' },
+  { id: 'tables', icon: 'cards-playing-outline', on: 'cards-playing', label: 'Tables' },
+  { id: 'me', icon: 'account-circle-outline', on: 'account-circle', label: 'Me' },
+];
+
+// The lobby is four tabs, each with one job:
+//   Home   - the one main thing: meet someone, or play with someone you know
+//   Games  - pick a specific game
+//   Friends - people you added, who is online, requests
+//   Tables - join people who are already waiting
+//   Me     - stats, leaderboard, remove ads, log out
+export function Lobby({ user, token, conn, notify, online, games, onLogout, onRemoveAds, refreshUser }: Props) {
+  const [tab, setTab] = useState<Tab>('home');
+  const [rooms, setRooms] = useState<RoomInfo[]>([]);
+  const [roomsReady, setRoomsReady] = useState(false); // first fetch finished
+  const [friendsReady, setFriendsReady] = useState(false);
+  const [logoutAsk, setLogoutAsk] = useState(false);
+  // Shown once per account on this device, the first time Home opens.
+  const [welcome, setWelcome] = useState(false);
+  const welcomeKey = `welcomed:${user.id}`;
+  useEffect(() => {
+    AsyncStorage.getItem(welcomeKey).then((v) => setWelcome(!v)).catch(() => {});
+  }, [welcomeKey]);
+  const closeWelcome = () => {
+    setWelcome(false);
+    AsyncStorage.setItem(welcomeKey, '1').catch(() => {});
+  };
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pw, setPw] = useState({ cur: '', next: '', err: '', busy: false });
+  const changePw = () => {
+    setPw((p) => ({ ...p, busy: true, err: '' }));
+    api('/api/password/change', { current: pw.cur, password: pw.next }, token)
+      .then(() => {
+        setPwOpen(false);
+        notify('Password changed');
+      })
+      .catch((e) => setPw((p) => ({ ...p, busy: false, err: e.message })));
+  };
+  const [leaders, setLeaders] = useState<User[]>([]);
+  const [code, setCode] = useState('');
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [picked, setPicked] = useState<GameInfo | null>(null);
+  const [fl, setFl] = useState<FriendList>({ friends: [], requests: [], sent: [] });
+
+  useEffect(() => {
+    const load = () => api<FriendList>('/api/friends', undefined, token).then(setFl).catch(() => {}).finally(() => setFriendsReady(true));
+    load();
+    const t = setInterval(load, 6000);
+    return () => clearInterval(t);
+  }, []);
+  const friendAct = (path: 'add' | 'remove', id: number) =>
+    api<FriendList>(`/api/friends/${path}`, { id }, token).then(setFl).catch((e) => notify(e.message));
+  const [friend, setFriend] = useState<Friend | null>(null); // the friend whose menu is open
+  const [removeAsk, setRemoveAsk] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const [blockedOpen, setBlockedOpen] = useState(false);
+  const [blocked, setBlocked] = useState<Friend[]>([]);
+  const openBlocked = () => {
+    setBlockedOpen(true);
+    api<Friend[]>('/api/blocks', undefined, token).then(setBlocked).catch((e) => notify(e.message));
+  };
+  const unblock = (id: number) => api<Friend[]>('/api/unblock', { id }, token).then(setBlocked).catch((e) => notify(e.message));
+  const [missions, setMissions] = useState<Mission[]>([]);
+  const [missionsOpen, setMissionsOpen] = useState(false);
+  useEffect(() => {
+    api<Mission[]>('/api/missions', undefined, token).then(setMissions).catch(() => {});
+  }, [token, user.xp]);
+  const missionsDone = missions.filter((m) => m.done).length;
+  const [rec, setRec] = useState<Friend | null>(null); // a recent player who is not a friend yet
+  const addRecent = (f: Friend) =>
+    api<FriendList>('/api/friends/add', { name: f.name }, token)
+      .then((l) => {
+        setFl(l);
+        setRec(null);
+        notify(l.friends.some((x) => x.id === f.id) ? 'You are now friends' : 'Friend request sent');
+      })
+      .catch((e) => notify(e.message));
+  const [addName, setAddName] = useState('');
+  const [addErr, setAddErr] = useState('');
+  const closeFriend = () => {
+    setFriend(null);
+    setRemoveAsk(false);
+  };
+  const addByName = () =>
+    api<FriendList>('/api/friends/add', { name: addName.trim() }, token)
+      .then((l) => {
+        const now = l.friends.some((f) => f.name.toLowerCase() === addName.trim().toLowerCase());
+        setFl(l);
+        setAddOpen(false);
+        setAddName('');
+        notify(now ? 'You are now friends' : 'Friend request sent');
+      })
+      .catch((e) => setAddErr(e.message));
+
+  useEffect(() => {
+    refreshUser();
+    api<User[]>('/api/leaderboard').then(setLeaders).catch(() => {});
+    const load = () => api<RoomInfo[]>('/api/rooms').then(setRooms).catch(() => {}).finally(() => setRoomsReady(true));
+    load();
+    const t = setInterval(load, 4000);
+    return () => clearInterval(t);
+  }, []);
+
+  const gameOf = (id: string) => games.find((g) => g.id === id);
+  const tintOf = (id: string) => SEAT[Math.max(0, games.findIndex((g) => g.id === id)) % SEAT.length];
+  const artOf = (id: string) => ART[Math.max(0, games.findIndex((g) => g.id === id)) % ART.length];
+  const create = (game?: string) => conn.send({ t: 'create', name: `${user.name}'s table`, game });
+  const join = () => {
+    conn.send({ t: 'join', room: code });
+    setJoinOpen(false);
+    setCode('');
+  };
+  const joinable = rooms.filter((r) => r.members < r.max && !(r.auto && r.playing));
+
+  const players = (g: GameInfo) => (g.min === g.max ? `${g.min} players` : `${g.min}–${g.max} players`);
+
+  // Conversation games: wide cards with the description, one per row.
+  const featureCard = (g: GameInfo) => (
+    <Tap
+      key={g.id}
+      disabled={!online}
+      onPress={() => setPicked(g)}
+      style={({ pressed }) => [s.feature, { backgroundColor: artOf(g.id) }, pressed && { opacity: 0.8 }]}>
+      <View style={s.artMark} pointerEvents="none">
+        <Icon name={gameIcon(g.id)} size={120} color="rgba(255,255,255,0.10)" />
+      </View>
+      <IconTile solid icon={gameIcon(g.id)} tint={artOf(g.id)} size={56} />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[ui.h2, { color: ON_ART }]}>{g.name}</Text>
+        <Text style={[ui.dim, { color: ON_ART_DIM }]}>{g.desc}</Text>
+        <Text style={[s.count, { color: ON_ART_DIM }]}>{players(g)}</Text>
+      </View>
+    </Tap>
+  );
+
+  // Everything else: a two-column grid, icon first.
+  const gridCard = (g: GameInfo) => (
+    <Tap
+      key={g.id}
+      disabled={!online}
+      onPress={() => setPicked(g)}
+      accessibilityRole="button"
+      accessibilityLabel={`${g.name}, ${players(g)}`}
+      style={({ pressed }) => [
+        s.gridCard,
+        { backgroundColor: artOf(g.id) },
+        pressed && { opacity: 0.8 },
+      ]}>
+      <View style={s.artMark} pointerEvents="none">
+        <Icon name={gameIcon(g.id)} size={120} color="rgba(255,255,255,0.10)" />
+      </View>
+      <IconTile solid icon={gameIcon(g.id)} tint={artOf(g.id)} size={64} />
+      <Text style={[s.gridName, { color: ON_ART }]} numberOfLines={1}>
+        {g.name}
+      </Text>
+      <Text style={[s.count, { color: ON_ART_DIM }]}>{players(g)}</Text>
+    </Tap>
+  );
+
+  return (
+    <View style={{ flex: 1 }}>
+      <ConnBar online={online} />
+
+      <ScrollView contentContainerStyle={s.page}>
+        <TabFade key={tab}>
+        {tab === 'home' && (
+          <>
+            <Text style={s.hello}>Hi {user.name}</Text>
+            <View style={s.hero}>
+              <View style={s.artMark} pointerEvents="none">
+                <Icon name="hand-wave" size={150} color="rgba(255,255,255,0.10)" />
+              </View>
+              <View style={s.heroIcon}>
+                <Icon name="hand-wave" size={30} color={ON_ART} />
+              </View>
+              <Text style={[ui.h1, { color: ON_ART }]}>Make a new friend</Text>
+              <Text style={[ui.dim, { marginBottom: 16, color: ON_ART_DIM }]}>
+                Get matched one-on-one for a quick game and a voice chat. The game breaks the ice for you.
+              </Text>
+              <Btn big label="Find someone to play with" onPress={() => conn.send({ t: 'match', game: 'vibe' })} disabled={!online} />
+            </View>
+            <View style={s.progressRow}>
+              <IconTile fill={!user.streak} icon="fire" tint={user.streak ? C.accent : C.hi} size={44} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={ui.h2}>{user.streak ? `${user.streak} day streak` : 'No streak yet'}</Text>
+                <Text style={ui.dim}>
+                  {user.today ? 'Done for today. Come back tomorrow.' : user.streak ? 'Play today to keep it going' : 'Play one game to start it'}
+                </Text>
+              </View>
+              <View style={s.levelBox}>
+                <Text style={s.levelText}>Level {user.level ?? 1}</Text>
+                <View style={s.bar}>
+                  <View style={[s.barFill, { width: `${levelPct(user)}%` }]} />
+                </View>
+              </View>
+            </View>
+
+            {fl.friends.some((f) => f.online) && (
+              <>
+                <Text style={[ui.caption, s.section]}>Friends online</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
+                  {fl.friends
+                    .filter((f) => f.online)
+                    .sort((a, b) => Number(!!b.fav) - Number(!!a.fav))
+                    .map((f) => (
+                      <Tap key={f.id} onPress={() => setFriend(f)} style={({ pressed }) => [s.onFriend, pressed && s.pressed]}>
+                        <View>
+                          <Avatar name={f.name} color={colorOf(f.id)} size={56} />
+                          <View style={s.onDot} />
+                        </View>
+                        <Text style={s.onName} numberOfLines={1}>
+                          {f.name}
+                        </Text>
+                        <Text style={s.onState}>{f.room ? 'At a table' : 'Free to play'}</Text>
+                      </Tap>
+                    ))}
+                </ScrollView>
+              </>
+            )}
+
+            {missions.length > 0 && (
+              <Tap
+                onPress={() => setMissionsOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={`Today's missions. ${missionsDone} of ${missions.length} done`}
+                style={({ pressed }) => [s.progressRow, pressed && s.pressed]}>
+                <IconTile fill icon="target" tint={ART[0]} size={44} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={ui.h2}>Today's missions</Text>
+                  <Text style={ui.dim}>
+                    {missionsDone === missions.length ? 'All done. New ones tomorrow.' : `${missionsDone} of ${missions.length} done`}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {missions.map((m) => (
+                    <View key={m.id} style={[s.mDot, m.done && { backgroundColor: C.accent, borderColor: C.accent }]}>
+                      {m.done && <Icon name="check" size={12} color={C.onAccent} />}
+                    </View>
+                  ))}
+                </View>
+              </Tap>
+            )}
+
+            {!!fl.recent?.length && (
+              <>
+                <Text style={[ui.caption, s.section]}>Play again</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
+                  {fl.recent.map((f) => (
+                    <Tap
+                      key={f.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${f.name}. Played recently`}
+                      onPress={() => (f.tie === 'friend' ? setFriend(f) : setRec(f))}
+                      style={({ pressed }) => [s.onFriend, pressed && s.pressed]}>
+                      <View>
+                        <Avatar name={f.name} color={colorOf(f.id)} size={56} />
+                        {f.online && <View style={s.onDot} />}
+                      </View>
+                      <Text style={s.onName} numberOfLines={1}>
+                        {f.name}
+                      </Text>
+                      <Text style={s.onState}>
+                        {f.tie === 'friend' ? (f.online ? 'Invite' : 'Friend') : f.tie === 'sent' ? 'Request sent' : f.tie === 'asked' ? 'Wants to be friends' : 'Add friend'}
+                      </Text>
+                    </Tap>
+                  ))}
+                </ScrollView>
+              </>
+            )}
+
+            <Text style={[ui.caption, s.section]}>Already friends?</Text>
+            <Tap disabled={!online} onPress={() => create('vibe')} style={({ pressed }) => [s.listRow, pressed && s.pressed]}>
+              <IconTile fill icon="handshake" tint={ART[1]} size={46} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h2}>Play with a friend</Text>
+                <Text style={ui.dim}>Open a private table and share its code</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={C.mute} />
+            </Tap>
+            <Tap disabled={!online} onPress={() => setJoinOpen(true)} style={({ pressed }) => [s.listRow, pressed && s.pressed]}>
+              <IconTile fill icon="key-variant" tint={ART[2]} size={46} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h2}>I have a code</Text>
+                <Text style={ui.dim}>Join the table someone shared with you</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={C.mute} />
+            </Tap>
+
+            {joinable.length > 0 && (
+              <Tap onPress={() => setTab('tables')} style={s.nudge}>
+                <View style={s.liveDot} />
+                <Text style={s.nudgeText}>
+                  {joinable.length} {joinable.length === 1 ? 'table is' : 'tables are'} waiting for players
+                </Text>
+                <Icon name="chevron-right" size={22} color={C.mute} />
+              </Tap>
+            )}
+          </>
+        )}
+
+        {tab === 'games' && (
+          <>
+            <Text style={ui.h1}>Games</Text>
+            <Text style={ui.dim}>Pick one, then choose who to play it with.</Text>
+            <Text style={[ui.caption, s.section]}>Get to know each other</Text>
+            {games.filter((g) => SOCIAL.includes(g.id)).map(featureCard)}
+            <Text style={[ui.caption, s.section]}>Play together</Text>
+            <View style={s.grid}>{games.filter((g) => !SOCIAL.includes(g.id)).map(gridCard)}</View>
+          </>
+        )}
+
+        {tab === 'friends' && (
+          <>
+            <Text style={ui.h1}>Friends</Text>
+            {fl.requests.length > 0 && <Text style={[ui.caption, s.section]}>Wants to be friends</Text>}
+            {fl.requests.map((f) => (
+              <View key={f.id} style={s.listRow}>
+                <Avatar name={f.name} color={colorOf(f.id)} size={44} />
+                <Text style={[ui.h2, { flex: 1 }]} numberOfLines={1}>
+                  {f.name}
+                </Text>
+                <Btn small label="Accept" onPress={() => friendAct('add', f.id)} />
+                <Btn small kind="ghost" label="✕" onPress={() => friendAct('remove', f.id)} />
+              </View>
+            ))}
+            {fl.sent.length > 0 && <Text style={[ui.caption, s.section]}>Waiting for them to accept</Text>}
+            {fl.sent.map((f) => (
+              <View key={f.id} style={s.listRow}>
+                <Avatar name={f.name} color={colorOf(f.id)} size={44} />
+                <View style={{ flex: 1 }}>
+                  <Text style={ui.h2} numberOfLines={1}>
+                    {f.name}
+                  </Text>
+                  <Text style={ui.dim}>Request sent</Text>
+                </View>
+                <Btn small kind="ghost" label="Cancel" onPress={() => friendAct('remove', f.id)} />
+              </View>
+            ))}
+            {!friendsReady && <ActivityIndicator color={C.violet} style={{ marginTop: 32 }} />}
+            {friendsReady && fl.friends.length === 0 && fl.requests.length === 0 && fl.sent.length === 0 && (
+              <View style={s.empty}>
+                <Icon name="account-group" size={40} color={C.mute} />
+                <Text style={[ui.dim, { textAlign: 'center', paddingHorizontal: 24 }]}>
+                  No friends yet. Play a game, then tap someone's picture at the table to add them.
+                </Text>
+                <Btn small kind="ghost" label="Find someone to play with" disabled={!online} onPress={() => conn.send({ t: 'match', game: 'vibe' })} />
+              </View>
+            )}
+            {fl.friends.length > 0 && <Text style={[ui.caption, s.section]}>Your friends</Text>}
+            {[...fl.friends]
+              .sort((a, b) => Number(!!b.fav) - Number(!!a.fav) || Number(b.online) - Number(a.online))
+              .map((f) => (
+                <Tap key={f.id} onPress={() => setFriend(f)} accessibilityRole="button" accessibilityLabel={`${f.name}. Open friend menu`} style={({ pressed }) => [s.listRow, pressed && s.pressed]}>
+                  <View>
+                    <Avatar name={f.name} color={colorOf(f.id)} size={44} />
+                    {f.online && <View style={s.onDot} />}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                      <Text style={[ui.h2, { flexShrink: 1 }]} numberOfLines={1}>
+                        {f.name}
+                      </Text>
+                      {f.fav && <Icon name="star" size={16} color={C.accent} />}
+                      {!!f.streak && (
+                        <View style={s.fstreak} accessibilityLabel={`${f.streak} day streak together`}>
+                          <Icon name="fire" size={13} color={C.onAccent} />
+                          <Text style={s.fstreakText}>{f.streak}</Text>
+                        </View>
+                      )}
+                    </View>
+                    <Text style={[ui.dim, f.online && { color: C.good }]}>
+                      {f.room ? 'At a table' : f.online ? 'Online' : 'Offline'}
+                      {!!f.streak && !f.today ? ' · play today to keep your streak' : ''}
+                    </Text>
+                  </View>
+                  {!!f.room && <Btn small kind="ghost" label="Join" disabled={!online} onPress={() => conn.send({ t: 'join', room: f.room })} />}
+                  {f.online && !f.room && <Btn small kind="ghost" label="Invite" disabled={!online} onPress={() => conn.send({ t: 'invite', to: f.id })} />}
+                  <Icon name="dots-vertical" size={22} color={C.mute} />
+                </Tap>
+              ))}
+          </>
+        )}
+
+        {tab === 'tables' && (
+          <>
+            <Text style={ui.h1}>Open tables</Text>
+            <Text style={ui.dim}>People who are waiting or playing right now.</Text>
+            <View style={{ height: 4 }} />
+            {!roomsReady && <ActivityIndicator color={C.violet} style={{ marginTop: 32 }} />}
+            {roomsReady && rooms.length === 0 && (
+              <View style={s.empty}>
+                <Icon name="cards-playing-outline" size={40} color={C.mute} />
+                <Text style={[ui.dim, { textAlign: 'center', paddingHorizontal: 24 }]}>
+                  No open tables right now. A table shows up here when someone is waiting for players.
+                </Text>
+                <Btn small kind="ghost" label="Find someone instead" disabled={!online} onPress={() => conn.send({ t: 'match', game: 'vibe' })} />
+              </View>
+            )}
+            {rooms.map((r) => {
+              const full = r.members >= r.max;
+              const closed = full || (r.auto && r.playing);
+              return (
+                <Tap
+                  key={r.id}
+                  disabled={!online || closed}
+                  onPress={() => conn.send({ t: 'join', room: r.id })}
+                  style={({ pressed }) => [s.listRow, pressed && s.pressed]}>
+                  <IconTile fill icon={gameIcon(r.game)} tint={artOf(r.game)} size={46} />
+                  <View style={{ flex: 1, gap: 4 }}>
+                    <Text style={ui.h2} numberOfLines={1}>
+                      {r.auto ? gameOf(r.game)?.name ?? r.name : r.name}
+                    </Text>
+                    <View style={s.roomMeta}>
+                      {!r.auto && (
+                        <Text style={ui.dim} numberOfLines={1}>
+                          {gameOf(r.game)?.name ?? r.game}
+                        </Text>
+                      )}
+                      {r.auto && (
+                        <View style={[ui.pill, { backgroundColor: C.violetTint, paddingVertical: 1 }]}>
+                          <Text style={[ui.pillText, { color: C.violet }]}>ONLINE</Text>
+                        </View>
+                      )}
+                      {r.playing && (
+                        <View style={[ui.pill, { backgroundColor: C.goodTint, paddingVertical: 1 }]}>
+                          <Text style={[ui.pillText, { color: C.good }]}>PLAYING</Text>
+                        </View>
+                      )}
+                      <Text style={s.seatText}>
+                        {r.members}/{r.max}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={[s.joinPill, closed && { backgroundColor: C.cardHi, borderBottomColor: C.edge }]}>
+                    <Text style={[s.joinText, closed && { color: C.mute }]}>{full ? 'Full' : closed ? 'Busy' : 'Join'}</Text>
+                  </View>
+                </Tap>
+              );
+            })}
+          </>
+        )}
+
+        {tab === 'me' && (
+          <>
+            <View style={s.profile}>
+              <View style={s.artMark} pointerEvents="none">
+                <Icon name="controller-classic" size={150} color="rgba(255,255,255,0.10)" />
+              </View>
+              <View style={s.ring}>
+                <Avatar name={user.name} color={colorOf(user.id)} size={72} />
+              </View>
+              <Text style={[ui.h1, { color: ON_ART }]}>{user.name}</Text>
+              <Text style={{ color: ON_ART_DIM, fontSize: 13, fontWeight: '800' }}>
+                Level {user.level ?? 1} · {(user.nextAt ?? 50) - (user.xp ?? 0)} XP to level {(user.level ?? 1) + 1}
+              </Text>
+              <View style={[s.bar, { width: '60%', alignSelf: 'center', backgroundColor: 'rgba(255,255,255,0.25)' }]}>
+                <View style={[s.barFill, { width: `${levelPct(user)}%` }]} />
+              </View>
+              {user.adFree && (
+                <View style={[ui.pill, { backgroundColor: 'rgba(255,255,255,0.22)', alignSelf: 'center' }]}>
+                  <Text style={[ui.pillText, { color: ON_ART }]}>AD-FREE</Text>
+                </View>
+              )}
+            </View>
+            <View style={s.stats}>
+              <View style={[s.stat, { backgroundColor: ART[1] }]}>
+                <Text style={s.statNum}>{user.played}</Text>
+                <Text style={[ui.caption, { color: ON_ART_DIM }]}>Games</Text>
+              </View>
+              <View style={[s.stat, { backgroundColor: ART[4] }]}>
+                <Text style={s.statNum}>{user.wins}</Text>
+                <Text style={[ui.caption, { color: ON_ART_DIM }]}>Wins</Text>
+              </View>
+              <View style={[s.stat, { backgroundColor: ART[2] }]}>
+                <Text style={s.statNum}>{user.streak ?? 0}</Text>
+                <Text style={[ui.caption, { color: ON_ART_DIM }]}>Day streak</Text>
+              </View>
+            </View>
+
+            <Text style={[ui.caption, s.section]}>Top players</Text>
+            <View style={[ui.card, { paddingVertical: 6 }]}>
+              {leaders.length === 0 && <Text style={[ui.dim, { paddingVertical: 8 }]}>Win a game to get on the board.</Text>}
+              {leaders.slice(0, 5).map((u, i) => (
+                <View key={u.id} style={[s.leader, u.id === user.id && s.leaderMe]}>
+                  {i < 3 ? (
+                    <View style={s.rank}>
+                      <Icon name="medal" size={22} color={i === 0 ? C.accent : C.dim} />
+                    </View>
+                  ) : (
+                    <Text style={[s.rank, s.rankNum]}>{i + 1}</Text>
+                  )}
+                  <Avatar name={u.name} color={colorOf(u.id)} size={28} />
+                  <Text style={s.leaderName} numberOfLines={1}>
+                    {u.id === user.id ? 'You' : u.name}
+                  </Text>
+                  <Text style={s.wins}>{u.wins} wins</Text>
+                </View>
+              ))}
+            </View>
+
+            <Text style={[ui.caption, s.section]}>Account</Text>
+            {!user.adFree && (
+              <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={onRemoveAds}>
+                <IconTile fill icon="advertisements-off" tint={ART[2]} size={40} />
+                <View style={{ flex: 1 }}>
+                  <Text style={ui.h2}>Remove ads</Text>
+                  <Text style={ui.dim}>₹99 once, on every device</Text>
+                </View>
+                <Icon name="chevron-right" size={22} color={C.mute} />
+              </Tap>
+            )}
+            <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={openBlocked}>
+              <IconTile fill icon="account-cancel" tint={ART[0]} size={40} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h2}>Blocked players</Text>
+                <Text style={ui.dim}>People you will not be seated with</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={C.mute} />
+            </Tap>
+            <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={() => (setPw({ cur: '', next: '', err: '', busy: false }), setPwOpen(true))}>
+              <IconTile fill icon="lock-reset" tint={ART[2]} size={40} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h2}>Change password</Text>
+                <Text style={ui.dim}>Pick a new one</Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={C.mute} />
+            </Tap>
+            <Btn kind="danger" label="Log out" onPress={() => setLogoutAsk(true)} />
+          </>
+        )}
+        </TabFade>
+      </ScrollView>
+
+      {tab === 'friends' && (
+        <View style={s.sticky}>
+          <Btn label="Add a friend" kind={fl.requests.length > 0 ? 'ghost' : 'primary'} onPress={() => setAddOpen(true)} />
+        </View>
+      )}
+      {!user.adFree && <Banner onRemoveAds={onRemoveAds} />}
+
+      <View style={s.tabs}>
+        {TABS.map((t) => {
+          const on = tab === t.id;
+          return (
+            <Tap key={t.id} style={s.tab} onPress={() => setTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <View style={[s.tabIcon, on && { backgroundColor: ART[0] }]}>
+                <Icon name={on ? t.on : t.icon} size={24} color={on ? ON_ART : C.dim} />
+                {t.id === 'tables' && joinable.length > 0 && <View style={s.badge} />}
+                {t.id === 'friends' && fl.requests.length > 0 && <View style={[s.badge, { backgroundColor: C.accent }]} />}
+              </View>
+              <Text style={[s.tabLabel, on && { color: C.text }]}>{t.label}</Text>
+            </Tap>
+          );
+        })}
+      </View>
+
+      <Sheet visible={missionsOpen} onClose={() => setMissionsOpen(false)}>
+        <Text style={ui.h1}>Today's missions</Text>
+        <Text style={ui.dim}>Each one pays XP once. New missions every day.</Text>
+        {missions.map((m) => (
+          <View key={m.id} style={s.mRow}>
+            <Icon name={m.done ? 'check-circle' : 'circle-outline'} size={26} color={m.done ? C.accent : C.mute} />
+            <View style={{ flex: 1 }}>
+              <Text style={[ui.h2, m.done && { color: C.dim }]}>{m.text}</Text>
+              {m.goal > 1 && (
+                <Text style={ui.dim}>
+                  {m.have} of {m.goal}
+                </Text>
+              )}
+            </View>
+            <View style={[s.mXp, m.done && { backgroundColor: C.hi }]}>
+              <Text style={[s.mXpText, m.done && { color: C.dim }]}>{m.done ? 'Earned' : `+${m.xp} XP`}</Text>
+            </View>
+          </View>
+        ))}
+        <Btn kind="text" label="Close" onPress={() => setMissionsOpen(false)} />
+      </Sheet>
+      <Sheet visible={!!rec} onClose={() => setRec(null)}>
+        {rec && (
+          <>
+            <View style={{ alignItems: 'center', gap: 6 }}>
+              <Avatar name={rec.name} color={colorOf(rec.id)} size={64} />
+              <Text style={ui.h1}>{rec.name}</Text>
+              <Text style={[ui.dim, { textAlign: 'center' }]}>
+                {rec.tie === 'sent'
+                  ? 'You played together. Your friend request is waiting for them.'
+                  : 'You played together. Friends can invite each other to a table any time.'}
+              </Text>
+            </View>
+            {rec.tie !== 'sent' && <Btn big label={rec.tie === 'asked' ? 'Accept friend request' : 'Add as a friend'} onPress={() => addRecent(rec)} />}
+            <Btn kind="text" label="Close" onPress={() => setRec(null)} />
+          </>
+        )}
+      </Sheet>
+      <Sheet visible={!!friend} onClose={closeFriend}>
+        {friend && !removeAsk && (
+          <>
+            <View style={{ alignItems: 'center', gap: 6 }}>
+              <Avatar name={friend.name} color={colorOf(friend.id)} size={64} />
+              <Text style={ui.h1}>{friend.name}</Text>
+              <Text style={[ui.dim, friend.online && { color: C.good }]}>{friend.room ? 'At a table' : friend.online ? 'Online' : 'Offline'}</Text>
+              <View style={s.fstreakBox}>
+                <Icon name="fire" size={20} color={friend.streak ? C.accent : C.mute} />
+                <Text style={[ui.dim, { flex: 1 }]}>
+                  {friend.streak
+                    ? `${friend.streak} day streak together. ${friend.today ? 'Done for today.' : 'Play a game today to keep it.'}`
+                    : 'Play a game together to start a streak.'}
+                </Text>
+              </View>
+            </View>
+            {!!friend.room && (
+              <Btn
+                big
+                label="Join their table"
+                disabled={!online}
+                onPress={() => {
+                  conn.send({ t: 'join', room: friend.room });
+                  closeFriend();
+                }}
+              />
+            )}
+            {friend.online && !friend.room && (
+              <Btn
+                big
+                label="Invite to play"
+                disabled={!online}
+                onPress={() => {
+                  conn.send({ t: 'invite', to: friend.id });
+                  closeFriend();
+                }}
+              />
+            )}
+            {!friend.online && <Text style={[ui.dim, { textAlign: 'center' }]}>You can invite them when they are online.</Text>}
+            <Btn
+              kind="ghost"
+              label={friend.fav ? 'Remove from favourites' : 'Add to favourites'}
+              onPress={() =>
+                api<FriendList>('/api/friends/fav', { id: friend.id, on: !friend.fav }, token)
+                  .then((l) => {
+                    setFl(l);
+                    setFriend(l.friends.find((f) => f.id === friend.id) ?? null);
+                  })
+                  .catch((e) => notify(e.message))
+              }
+            />
+            <Btn kind="danger" label="Remove friend" onPress={() => setRemoveAsk(true)} />
+            <Btn kind="text" label="Close" onPress={closeFriend} />
+          </>
+        )}
+        {friend && removeAsk && (
+          <>
+            <Text style={ui.h1}>Remove {friend.name}?</Text>
+            <Text style={ui.dim}>They will leave your friends list and you will leave theirs.</Text>
+            <Btn
+              big
+              kind="danger"
+              label="Remove friend"
+              onPress={() => {
+                friendAct('remove', friend.id);
+                closeFriend();
+              }}
+            />
+            <Btn kind="text" label="Keep" onPress={() => setRemoveAsk(false)} />
+          </>
+        )}
+      </Sheet>
+
+      <Sheet visible={welcome} onClose={closeWelcome}>
+        <Text style={ui.h1}>Welcome, {user.name}</Text>
+        <Text style={ui.dim}>This is a place to make friends by playing together. Here is how it goes.</Text>
+        {WELCOME.map((w, i) => (
+          <View key={w.title} style={s.step}>
+            <IconTile fill icon={w.icon} tint={ART[(i + 1) % ART.length]} size={46} />
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={ui.h2}>{w.title}</Text>
+              <Text style={ui.dim}>{w.text}</Text>
+            </View>
+          </View>
+        ))}
+        <Btn big label="Got it" onPress={closeWelcome} />
+      </Sheet>
+
+      <Sheet visible={logoutAsk} onClose={() => setLogoutAsk(false)}>
+        <Text style={ui.h1}>Log out?</Text>
+        <Text style={ui.dim}>You will need your username and password to come back.</Text>
+        <Btn big kind="danger" label="Log out" onPress={onLogout} />
+        <Btn kind="text" label="Stay" onPress={() => setLogoutAsk(false)} />
+      </Sheet>
+
+      <Sheet visible={pwOpen} onClose={() => setPwOpen(false)}>
+        <Text style={ui.h1}>Change password</Text>
+        <Text style={ui.dim}>Leave the first box empty if you signed up with Google, Apple or Facebook and never set one.</Text>
+        <TextInput
+          style={[ui.input, /current/i.test(pw.err) && { borderColor: C.bad }]}
+          placeholder="Current password"
+          placeholderTextColor={C.mute}
+          secureTextEntry
+          autoCapitalize="none"
+          autoComplete="current-password"
+          textContentType="password"
+          value={pw.cur}
+          onChangeText={(v) => setPw((p) => ({ ...p, cur: v, err: '' }))}
+          accessibilityLabel="Current password"
+        />
+        <TextInput
+          style={[ui.input, /new password/i.test(pw.err) && { borderColor: C.bad }]}
+          placeholder="New password, at least 6 characters"
+          placeholderTextColor={C.mute}
+          secureTextEntry
+          autoCapitalize="none"
+          autoComplete="new-password"
+          textContentType="newPassword"
+          maxLength={72}
+          value={pw.next}
+          onChangeText={(v) => setPw((p) => ({ ...p, next: v, err: '' }))}
+          accessibilityLabel="New password"
+        />
+        {!!pw.err && <Text style={{ color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 }}>{pw.err}</Text>}
+        <Btn big label="Save new password" busy={pw.busy} disabled={pw.next.length < 6} onPress={changePw} />
+        <Btn kind="text" label="Cancel" onPress={() => setPwOpen(false)} />
+      </Sheet>
+
+      <Sheet visible={blockedOpen} onClose={() => setBlockedOpen(false)}>
+        <Text style={ui.h1}>Blocked players</Text>
+        {blocked.length === 0 && (
+          <Text style={ui.dim}>You have not blocked anyone. To block a player, tap their picture at a table.</Text>
+        )}
+        {blocked.map((f) => (
+          <View key={f.id} style={s.listRow}>
+            <Avatar name={f.name} color={colorOf(f.id)} size={40} />
+            <Text style={[ui.h2, { flex: 1 }]} numberOfLines={1}>
+              {f.name}
+            </Text>
+            <Btn small kind="ghost" label="Unblock" onPress={() => unblock(f.id)} />
+          </View>
+        ))}
+        <Btn kind="text" label="Close" onPress={() => setBlockedOpen(false)} />
+      </Sheet>
+
+      <Sheet visible={addOpen} onClose={() => setAddOpen(false)}>
+        <Text style={ui.h1}>Add a friend</Text>
+        <Text style={ui.dim}>Type their username. They become a friend once they accept.</Text>
+        <TextInput
+          style={ui.input}
+          placeholder="Their username"
+          placeholderTextColor={C.mute}
+          autoCapitalize="none"
+          autoCorrect={false}
+          autoFocus
+          maxLength={16}
+          value={addName}
+          onChangeText={(v) => (setAddName(v), setAddErr(''))}
+          onSubmitEditing={() => addName.trim().length > 0 && addByName()}
+          returnKeyType="send"
+          accessibilityLabel="Friend's username"
+        />
+        {!!addErr && <Text style={{ color: C.bad, fontSize: 13, fontWeight: '600', marginLeft: 4 }}>{addErr}</Text>}
+        <Btn big label="Send request" disabled={addName.trim().length === 0} onPress={addByName} />
+      </Sheet>
+
+      <Sheet visible={joinOpen} onClose={() => setJoinOpen(false)}>
+        <Text style={ui.h1}>Join with code</Text>
+        <Text style={ui.dim}>Type the 5-letter code from the top of their table.</Text>
+        <TextInput
+          style={s.code}
+          placeholder="CODE"
+          placeholderTextColor={C.mute}
+          autoCapitalize="characters"
+          autoCorrect={false}
+          autoFocus
+          maxLength={5}
+          value={code}
+          onChangeText={(v) => setCode(v.toUpperCase())}
+          onSubmitEditing={() => code.length === 5 && join()}
+          returnKeyType="go"
+          accessibilityLabel="Table code"
+        />
+        <Btn big label="Join table" disabled={!online || code.length < 5} onPress={join} />
+      </Sheet>
+
+      <Sheet visible={!!picked} onClose={() => setPicked(null)}>
+        {picked && (
+          <>
+            <View style={s.pickHead}>
+              <IconTile fill icon={gameIcon(picked.id)} tint={artOf(picked.id)} size={56} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h1}>{picked.name}</Text>
+                <Text style={ui.dim}>{picked.desc}</Text>
+              </View>
+            </View>
+            <Btn
+              big
+              label="Find someone online"
+              disabled={!online}
+              onPress={() => {
+                conn.send({ t: 'match', game: picked.id });
+                setPicked(null);
+              }}
+            />
+            {fl.friends.some((f) => f.online && !f.room) && (
+              <>
+                <Text style={ui.caption}>Invite a friend to this game</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
+                  {fl.friends
+                    .filter((f) => f.online && !f.room)
+                    .sort((a, b) => Number(!!b.fav) - Number(!!a.fav))
+                    .map((f) => (
+                      <Tap
+                        key={f.id}
+                        style={s.onFriend}
+                        disabled={!online}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Invite ${f.name} to ${picked.name}`}
+                        onPress={() => {
+                          conn.send({ t: 'invite', to: f.id, game: picked.id });
+                          setPicked(null);
+                        }}>
+                        <View>
+                          <Avatar name={f.name} color={colorOf(f.id)} size={52} />
+                          {f.fav && (
+                            <View style={s.favBadge}>
+                              <Icon name="star" size={12} color={C.accent} />
+                            </View>
+                          )}
+                        </View>
+                        <Text style={s.onName} numberOfLines={1}>
+                          {f.name}
+                        </Text>
+                      </Tap>
+                    ))}
+                </ScrollView>
+              </>
+            )}
+            {!SOCIAL.includes(picked.id) && (
+              <Btn
+                kind="ghost"
+                label="Play with computer"
+                disabled={!online}
+                onPress={() => {
+                  conn.send({ t: 'solo', game: picked.id });
+                  setPicked(null);
+                }}
+              />
+            )}
+            <Btn
+              kind="ghost"
+              label="Play with someone I know"
+              disabled={!online}
+              onPress={() => {
+                create(picked.id);
+                setPicked(null);
+              }}
+            />
+          </>
+        )}
+      </Sheet>
+    </View>
+  );
+}
+
+// A tab's content fades in and rises a little, so a tab change reads as a
+// change of place instead of a hard cut. 180ms sits in the 150-300ms range.
+function TabFade({ children }: { children: ReactNode }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: 180, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [v]);
+  return (
+    <Animated.View style={{ gap: 12, opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }] }}>
+      {children}
+    </Animated.View>
+  );
+}
+
+// How far through the current level, 0-100. Never quite empty, so the bar
+// always shows there is something to fill.
+const levelPct = (u: User) => {
+  const at = u.levelAt ?? 0;
+  const next = u.nextAt ?? 50;
+  return Math.max(4, Math.min(100, Math.round((((u.xp ?? 0) - at) / Math.max(1, next - at)) * 100)));
+};
+
+const WELCOME: { icon: IconName; title: string; text: string }[] = [
+  { icon: 'gamepad-variant', title: 'Pick a game', text: 'Get matched with someone new, or open a table for people you know.' },
+  { icon: 'microphone', title: 'Talk while you play', text: 'Turn on voice or type a message. The game gives you something to talk about.' },
+  { icon: 'account-plus', title: 'Keep the good ones', text: 'Tap a player at the table to add them as a friend and play again later.' },
+];
+
+const s = StyleSheet.create({
+  step: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  page: { padding: 16, paddingTop: 16, gap: 12, width: '100%', maxWidth: MAX_W, alignSelf: 'center' },
+  offline: { backgroundColor: C.badTint, paddingVertical: 4, alignItems: 'center' },
+  offlineText: { color: C.bad, fontSize: 13, fontWeight: '800' },
+  hello: { color: C.dim, fontSize: 15, fontWeight: '700' },
+  progressRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: C.line },
+  levelBox: { width: 84, gap: 6, alignItems: 'flex-end' },
+  levelText: { color: C.text, fontSize: 13, fontWeight: '800' },
+  bar: { height: 6, borderRadius: 3, backgroundColor: C.hi, overflow: 'hidden', alignSelf: 'stretch' },
+  barFill: { height: 6, borderRadius: 3, backgroundColor: C.accent },
+  hero: { backgroundColor: '#5B3FE0', borderRadius: 20, padding: 16, borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
+  artMark: { position: 'absolute', right: -24, bottom: -28 },
+  heroIcon: { width: 52, height: 52, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  section: { marginTop: 16 },
+  listRow: {
+    flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, borderWidth: 1,
+    borderColor: C.line,
+  },
+  pressed: { backgroundColor: C.hi, transform: [{ scale: 0.98 }] },
+  feature: { flexDirection: 'row', alignItems: 'center', gap: 16, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
+  featureIcon: { fontSize: 40 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  gridCard: {
+    width: '48.4%', borderRadius: 18, paddingVertical: 16, paddingHorizontal: 4, gap: 4, alignItems: 'center', borderWidth: 1,
+    borderColor: ART_LINE, overflow: 'hidden',
+  },
+  gridName: { color: C.text, fontSize: 15, fontWeight: '800', textAlign: 'center', marginTop: 6 },
+  chev: { color: C.mute, fontSize: 22, fontWeight: '800' },
+  count: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 12, paddingHorizontal: 4, marginTop: 6 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
+  nudgeText: { color: C.dim, fontSize: 15, fontWeight: '600', flex: 1 },
+  empty: { alignItems: 'center', gap: 8, paddingVertical: 24, borderRadius: 16, borderWidth: 1, borderColor: C.line, borderStyle: 'dashed' },
+  roomMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  seatText: { color: C.mute, fontSize: 13, fontWeight: '700' },
+  joinPill: {
+    backgroundColor: C.accent, borderRadius: 10, height: 36, paddingHorizontal: 16, justifyContent: 'center',
+    borderBottomWidth: 3, borderBottomColor: C.accentEdge,
+  },
+  joinText: { color: C.onAccent, fontWeight: '800', fontSize: 13 },
+  profile: { alignItems: 'center', gap: 8, paddingVertical: 20, borderRadius: 20, backgroundColor: '#5B3FE0', borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
+  ring: { padding: 4, borderRadius: 44, backgroundColor: 'rgba(255,255,255,0.9)' },
+  stats: { flexDirection: 'row', gap: 12 },
+  stat: { flex: 1, backgroundColor: C.card, borderRadius: 16, paddingVertical: 16, paddingHorizontal: 4, alignItems: 'center', gap: 2, borderWidth: 1, borderColor: ART_LINE },
+  statNum: { color: ON_ART, fontSize: 32, fontWeight: '900' },
+  leader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10 },
+  leaderMe: { backgroundColor: C.violetTint },
+  rank: { width: 24, alignItems: 'center' },
+  rankNum: { color: C.mute, fontWeight: '800', fontSize: 15, textAlign: 'center' },
+  leaderName: { color: C.text, flex: 1, fontWeight: '600', fontSize: 15 },
+  wins: { color: C.dim, fontSize: 13, fontWeight: '700' },
+  sticky: { width: '100%', maxWidth: MAX_W, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 8 },
+  tabs: {
+    flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, paddingTop: 6, paddingBottom: 6,
+    width: '100%', maxWidth: MAX_W, alignSelf: 'center',
+  },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 52 },
+  onFriend: { width: 88, alignItems: 'center', gap: 2 },
+  onName: { color: C.text, fontSize: 13, fontWeight: '700', maxWidth: 88, marginTop: 4 },
+  mDot: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: C.lineHi, alignItems: 'center', justifyContent: 'center' },
+  mRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.cardHi, borderRadius: 14, padding: 12 },
+  mXp: { backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  mXpText: { color: C.onAccent, fontSize: 12, fontWeight: '900' },
+  fstreak: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2 },
+  fstreakText: { color: C.onAccent, fontSize: 12, fontWeight: '900' },
+  fstreakBox: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'stretch', backgroundColor: C.cardHi, borderRadius: 12, padding: 12, marginTop: 8 },
+  onState: { color: C.good, fontSize: 11, fontWeight: '600' },
+  favBadge: { position: 'absolute', right: -4, top: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
+  onDot: { position: 'absolute', right: 0, bottom: 0, width: 13, height: 13, borderRadius: 7, backgroundColor: C.good, borderWidth: 2, borderColor: C.card },
+  tabIcon: { width: 56, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  tabLabel: { color: C.mute, fontSize: 11, fontWeight: '700' },
+  badge: { position: 'absolute', top: 3, right: 10, width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
+  pickHead: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 4 },
+  code: {
+    backgroundColor: C.bg, borderWidth: 1, borderColor: C.violet, borderRadius: 14, color: C.text, height: 64, fontSize: 32,
+    fontWeight: '900', letterSpacing: 10, textAlign: 'center',
+  },
+});
