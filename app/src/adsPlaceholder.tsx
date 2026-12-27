@@ -24,7 +24,7 @@ export function PlaceholderBanner({ onRemoveAds }: { onRemoveAds: () => void }) 
   return (
     <Pressable style={s.banner} onPress={onRemoveAds} accessibilityRole="button">
       <Text style={s.tag}>AD</Text>
-      <Text style={s.bannerText}>Ad placeholder. Google ads appear here in the phone app.</Text>
+      <Text style={s.bannerText} numberOfLines={1}>Ad placeholder. Google ads appear here in the phone app.</Text>
       <Text style={s.link}>Remove ads</Text>
     </Pressable>
   );

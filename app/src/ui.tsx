@@ -3,6 +3,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, St
 import { Text } from './text';
 import { Icon, type IconName } from './icons';
 import { C, FRAMES, MAX_W } from './theme';
+import { useLayout } from './layout';
 
 // A short tick on Android when something is pressed. iOS has no short
 // vibration without a native module, and the web has none at all.
@@ -145,7 +146,25 @@ export function ConnBar({ online }: { online: boolean }) {
 }
 
 // Bottom sheet. Tapping outside closes it.
+// A pop-up that fits the screen it is on: a sheet that slides up from the
+// bottom on a phone, a centred dialog with a close button on anything wider.
 export function Sheet({ visible, onClose, children, tall }: { visible: boolean; onClose: () => void; children: ReactNode; tall?: boolean }) {
+  const { mid } = useLayout();
+  if (mid) {
+    return (
+      <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
+        <KeyboardAvoidingView style={s.dialogWrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+          <Pressable style={[StyleSheet.absoluteFill, s.backdrop]} onPress={onClose} accessibilityLabel="Close" />
+          <View style={[s.dialog, tall && { height: '70%' }]}>
+            <Pressable onPress={onClose} hitSlop={8} style={s.dialogClose} accessibilityRole="button" accessibilityLabel="Close">
+              <Icon name="close" size={20} color={C.dim} />
+            </Pressable>
+            {children}
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
+    );
+  }
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -196,7 +215,16 @@ const s = StyleSheet.create({
   sheet: {
     backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingBottom: 24,
     paddingTop: 12, gap: 12, width: '100%', maxWidth: MAX_W, alignSelf: 'center', borderTopWidth: 1, borderColor: C.line,
-    marginTop: -24,
+    marginTop: -24, maxHeight: '92%',
+  },
+  dialogWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  dialog: {
+    backgroundColor: C.card, borderRadius: 24, padding: 24, paddingTop: 28, gap: 12, width: '100%', maxWidth: 520,
+    maxHeight: '88%', borderWidth: 1, borderColor: C.line, overflow: 'hidden',
+  },
+  dialogClose: {
+    position: 'absolute', top: 12, right: 12, width: 36, height: 36, borderRadius: 18, backgroundColor: C.cardHi,
+    alignItems: 'center', justifyContent: 'center', zIndex: 1,
   },
   conn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 8 },
   connText: { fontSize: 14, fontWeight: '800' },

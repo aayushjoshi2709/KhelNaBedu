@@ -10,6 +10,7 @@ import { disablePush, enablePush, onPushTap, pushState, type PushState } from '.
 import type { Conn } from '../socket';
 import { ART, ART_LINE, C, colorOf, FACE, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
 import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission, Shop } from '../types';
+import { RAIL_W, useLayout } from '../layout';
 import { Avatar, Btn, ConnBar, IconTile, Sheet, ui, Tap } from '../ui';
 
 type Props = {
@@ -87,6 +88,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   const [code, setCode] = useState('');
   const [joinOpen, setJoinOpen] = useState(false);
   const [picked, setPicked] = useState<GameInfo | null>(null);
+  const L = useLayout();
   const [fl, setFl] = useState<FriendList>({ friends: [], requests: [], sent: [] });
 
   useEffect(() => {
@@ -187,7 +189,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       key={g.id}
       disabled={!online}
       onPress={() => setPicked(g)}
-      style={({ pressed }) => [s.feature, { backgroundColor: artOf(g.id) }, pressed && { opacity: 0.8 }]}>
+      style={({ pressed }) => [s.feature, { backgroundColor: artOf(g.id), width: L.wide ? Math.floor((L.pageW - 32 - 2 * L.gap) / 3) : '100%' }, pressed && { opacity: 0.8 }]}>
       <View style={s.artMark} pointerEvents="none">
         <Icon name={gameIcon(g.id)} size={120} color="rgba(255,255,255,0.10)" />
       </View>
@@ -210,6 +212,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       accessibilityLabel={`${g.name}, ${players(g)}`}
       style={({ pressed }) => [
         s.gridCard,
+        { width: L.cardW },
         { backgroundColor: artOf(g.id) },
         pressed && { opacity: 0.8 },
       ]}>
@@ -224,11 +227,47 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
     </Tap>
   );
 
+  const tabsEl = L.wide ? (
+    <View style={s.rail}>
+      <Text style={s.brand}>KhelNaBedu</Text>
+      {TABS.map((t) => {
+        const on = tab === t.id;
+        return (
+          <Tap key={t.id} style={({ pressed }) => [s.railItem, on && { backgroundColor: ART[0] }, pressed && { opacity: 0.85 }]} onPress={() => setTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+            <Icon name={on ? t.on : t.icon} size={24} color={on ? ON_ART : C.dim} />
+            <Text style={[s.railLabel, on && { color: ON_ART }]}>{t.label}</Text>
+            {t.id === 'tables' && joinable.length > 0 && <View style={s.railDot} />}
+            {t.id === 'friends' && fl.requests.length > 0 && <View style={[s.railDot, { backgroundColor: C.accent }]} />}
+          </Tap>
+        );
+      })}
+    </View>
+  ) : (
+    <View style={[s.tabs, { maxWidth: L.readW }]}>
+        {TABS.map((t) => {
+          const on = tab === t.id;
+          return (
+            <Tap key={t.id} style={s.tab} onPress={() => setTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }}>
+              <View style={[s.tabIcon, on && { backgroundColor: ART[0] }]}>
+                <Icon name={on ? t.on : t.icon} size={24} color={on ? ON_ART : C.dim} />
+                {t.id === 'tables' && joinable.length > 0 && <View style={s.badge} />}
+                {t.id === 'friends' && fl.requests.length > 0 && <View style={[s.badge, { backgroundColor: C.accent }]} />}
+              </View>
+              <Text style={[s.tabLabel, on && { color: C.text }]}>{t.label}</Text>
+            </Tap>
+          );
+        })}
+      </View>
+  );
+
+  const pageMax = tab === 'games' ? L.pageW : L.readW;
   return (
-    <View style={{ flex: 1 }}>
+    <View style={{ flex: 1, flexDirection: L.wide ? 'row' : 'column' }}>
+      {L.wide && tabsEl}
+      <View style={{ flex: 1 }}>
       <ConnBar online={online} />
 
-      <ScrollView contentContainerStyle={s.page}>
+      <ScrollView contentContainerStyle={[s.page, { maxWidth: pageMax }]}>
         <TabFade key={tab}>
         {tab === 'home' && (
           <>
@@ -396,9 +435,9 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
             <Text style={ui.h1}>Games</Text>
             <Text style={ui.dim}>Pick one, then choose who to play it with.</Text>
             <Text style={[ui.caption, s.section]}>Get to know each other</Text>
-            {games.filter((g) => SOCIAL.includes(g.id)).map(featureCard)}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: L.gap }}>{games.filter((g) => SOCIAL.includes(g.id)).map(featureCard)}</View>
             <Text style={[ui.caption, s.section]}>Play together</Text>
-            <View style={s.grid}>{games.filter((g) => !SOCIAL.includes(g.id)).map(gridCard)}</View>
+            <View style={[s.grid, { gap: L.gap }]}>{games.filter((g) => !SOCIAL.includes(g.id)).map(gridCard)}</View>
           </>
         )}
 
@@ -670,27 +709,14 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       </ScrollView>
 
       {tab === 'friends' && (
-        <View style={s.sticky}>
+        <View style={[s.sticky, { maxWidth: L.readW }]}>
           <Btn label="Add a friend" kind={fl.requests.length > 0 ? 'ghost' : 'primary'} onPress={() => setAddOpen(true)} />
         </View>
       )}
       {!user.adFree && <Banner onRemoveAds={onRemoveAds} />}
 
-      <View style={s.tabs}>
-        {TABS.map((t) => {
-          const on = tab === t.id;
-          return (
-            <Tap key={t.id} style={s.tab} onPress={() => setTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }}>
-              <View style={[s.tabIcon, on && { backgroundColor: ART[0] }]}>
-                <Icon name={on ? t.on : t.icon} size={24} color={on ? ON_ART : C.dim} />
-                {t.id === 'tables' && joinable.length > 0 && <View style={s.badge} />}
-                {t.id === 'friends' && fl.requests.length > 0 && <View style={[s.badge, { backgroundColor: C.accent }]} />}
-              </View>
-              <Text style={[s.tabLabel, on && { color: C.text }]}>{t.label}</Text>
-            </Tap>
-          );
-        })}
       </View>
+      {!L.wide && tabsEl}
 
       <Sheet visible={missionsOpen} onClose={() => setMissionsOpen(false)}>
         <Text style={ui.h1}>Today's missions</Text>
@@ -1089,9 +1115,9 @@ const s = StyleSheet.create({
   pressed: { backgroundColor: C.hi, transform: [{ scale: 0.98 }] },
   feature: { flexDirection: 'row', alignItems: 'center', gap: 16, borderRadius: 18, padding: 16, borderWidth: 1, borderColor: ART_LINE, overflow: 'hidden' },
   featureIcon: { fontSize: 40 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap' },
   gridCard: {
-    width: '48.4%', borderRadius: 18, paddingVertical: 16, paddingHorizontal: 4, gap: 4, alignItems: 'center', borderWidth: 1,
+    borderRadius: 18, paddingVertical: 16, paddingHorizontal: 4, gap: 4, alignItems: 'center', borderWidth: 1,
     borderColor: ART_LINE, overflow: 'hidden',
   },
   gridName: { color: C.text, fontSize: 16, fontWeight: '800', textAlign: 'center', marginTop: 6 },
@@ -1130,6 +1156,11 @@ const s = StyleSheet.create({
     flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, paddingTop: 6, paddingBottom: 6,
     width: '100%', maxWidth: MAX_W, alignSelf: 'center',
   },
+  rail: { width: RAIL_W, backgroundColor: C.card, borderRightWidth: 1, borderColor: C.line, padding: 12, gap: 4 },
+  brand: { color: C.text, fontSize: 18, fontWeight: '900', paddingHorizontal: 12, paddingVertical: 16 },
+  railItem: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, minHeight: 48, borderRadius: 14 },
+  railLabel: { flex: 1, color: C.dim, fontSize: 16, fontWeight: '700' },
+  railDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 52 },
   onFriend: { width: 88, alignItems: 'center', gap: 2 },
   onName: { color: C.text, fontSize: 14, fontWeight: '700', maxWidth: 88, marginTop: 4 },

@@ -19,7 +19,7 @@ function Dice({ value, canRoll, onRoll }: { value: number; canRoll: boolean; onR
 // ---- Snakes & Ladders ----
 
 export function Snakes({ g, me, names, act, width }: GameProps) {
-  const size = Math.min(width, 360);
+  const size = Math.min(width, 520);
   const cell = size / 10;
   const mine = !g.over && g.turn === me;
   const cells = [];
@@ -107,7 +107,7 @@ function spot(seat: number, prog: number, token: number): RC {
 }
 
 export function Ludo({ g, me, act, width }: GameProps) {
-  const size = Math.min(width, 375);
+  const size = Math.min(width, 520);
   const u = size / 15;
   const mine = !g.over && g.turn === me;
   const box = (r: number, c: number, color: string, key: string, label = '') => (

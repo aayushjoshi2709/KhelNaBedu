@@ -100,7 +100,7 @@ const PRIZES: [string, string, number][] = [
 
 export function Tambola({ g, me, names, act, width }: GameProps) {
   const ticket: number[] = g.tickets[me >= 0 ? me : 0];
-  const cell = Math.min(width, 340) / 5;
+  const cell = Math.min(width, 440) / 5;
   return (
     <View style={{ gap: 12 }}>
       <Scores scores={g.scores} names={names} me={me} />

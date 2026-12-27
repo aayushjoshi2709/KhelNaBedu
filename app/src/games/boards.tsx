@@ -7,7 +7,7 @@ import { Scores, type GameProps } from './shared';
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
 
 export function TicTacToe({ g, me, act, width }: GameProps) {
-  const size = Math.min(width, 300);
+  const size = Math.min(width, 520);
   const cell = size / 3;
   const mine = !g.over && g.turn === me;
   return (
@@ -32,7 +32,7 @@ export function TicTacToe({ g, me, act, width }: GameProps) {
 }
 
 export function Connect4({ g, me, act, width }: GameProps) {
-  const size = Math.min(width, 350);
+  const size = Math.min(width, 520);
   const cell = size / 7;
   const mine = !g.over && g.turn === me;
   return (
@@ -60,7 +60,7 @@ export function Connect4({ g, me, act, width }: GameProps) {
 }
 
 export function Reversi({ g, me, names, act, width }: GameProps) {
-  const size = Math.min(width, 360);
+  const size = Math.min(width, 520);
   const cell = size / 8;
   const mine = !g.over && g.turn === me;
   return (
@@ -91,7 +91,7 @@ export function Reversi({ g, me, names, act, width }: GameProps) {
 export function Dots({ g, me, names, act, width }: GameProps) {
   const N = 4;
   const dot = 12;
-  const cell = (Math.min(width, 320) - dot * (N + 1)) / N;
+  const cell = (Math.min(width, 520) - dot * (N + 1)) / N;
   const mine = !g.over && g.turn === me;
   const line = (kind: 'h' | 'v', i: number) => {
     const owner = (kind === 'h' ? g.h : g.v)[i];
@@ -140,7 +140,7 @@ export function Dots({ g, me, names, act, width }: GameProps) {
 const FACES = ['🥭', '🏏', '🐯', '🦚', '🚂', '🪔', '🍛', '🎬'];
 
 export function Memory({ g, me, names, act, width }: GameProps) {
-  const size = Math.min(width, 340);
+  const size = Math.min(width, 520);
   const cell = size / 4;
   const mine = !g.over && g.turn === me;
   return (

@@ -9,6 +9,7 @@ const LONG_AD_EVERY = 3;
 let gamesEnded = 0;
 import { GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
 import { Icon } from '../icons';
+import { useLayout } from '../layout';
 import { EMOJI, STICKERS, Sticker, chatPreview, stickerCode, stickerOf } from '../stickers';
 import { useCountdown } from '../games/shared';
 import type { Conn } from '../socket';
@@ -36,7 +37,11 @@ type Props = {
 
 export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, onRemoveAds, notify, refreshUser }: Props) {
   const { width } = useWindowDimensions();
-  const inner = Math.min(width, MAX_W) - 32;
+  // The table gets a wider column on tablets and desktops, and the board is
+  // also held to the window's height so it never runs off a short screen.
+  const L = useLayout();
+  const colW = L.mid ? 600 : MAX_W;
+  const inner = Math.max(240, Math.min(Math.min(width, colW) - 32, L.height - 300));
   const [draft, setDraft] = useState('');
   const [voiceOn, setVoiceOn] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -217,7 +222,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ConnBar online={online} />
-      <View style={s.page}>
+      <View style={[s.page, { maxWidth: colW }]}>
         <View style={s.header}>
           <Tap
             style={({ pressed }) => [s.back, pressed && { backgroundColor: C.hi }]}
