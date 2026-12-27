@@ -40,18 +40,20 @@ type User struct {
 	Gain    int  `json:"gain"`    // XP from the last finished game
 	Bonus   int  `json:"bonus"`   // the lucky part of that
 	// Coins are earned with XP and spent in the shop: see shop.go.
-	Coins int    `json:"coins"`
-	Frame string `json:"frame"` // the avatar frame being worn, "" for none
+	Coins   int    `json:"coins"`
+	Frame   string `json:"frame"`   // the avatar frame being worn, "" for none
+	Freezes int    `json:"freezes"` // streak freezes held: each covers one missed day
 }
 
 // progressCols are selected after the other user columns and read by progress.
-const progressCols = `, xp, streak, coalesce(last_play::text, ''), last_gain, last_bonus, coins, frame`
+const progressCols = `, xp, streak, coalesce(last_play::text, ''), last_gain, last_bonus, coins, frame, freezes`
 
 // progress fills the derived progress fields from the stored ones.
 func (u *User) progress(streak int, last string) {
 	u.Level, u.LevelAt, u.NextAt = levelOf(u.XP)
 	day := today()
-	u.Streak, u.Today = shownStreak(streak, last, day), last == day
+	covered, _ := frozen(last, day, u.Freezes)
+	u.Streak, u.Today = shownStreak(streak, covered, day), last == day
 }
 
 type claims struct {
@@ -113,6 +115,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET /api/shop", a.authed(a.shop))
 	mux.HandleFunc("POST /api/shop/buy", a.authed(a.shopBuy))
 	mux.HandleFunc("POST /api/shop/wear", a.authed(a.shopWear))
+	mux.HandleFunc("POST /api/shop/freeze", a.authed(a.shopFreeze))
 	mux.HandleFunc("GET /ws", a.ws)
 	return cors(mux)
 }
@@ -187,7 +190,7 @@ func (a *App) user(id int64) (User, error) {
 	var last string
 	var streak int
 	err := a.db.QueryRow(`SELECT id, username, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE id = $1`, id).
-		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame)
+		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame, &u.Freezes)
 	u.progress(streak, last)
 	return u, err
 }

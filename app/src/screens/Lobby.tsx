@@ -8,7 +8,7 @@ import { gameIcon, SOCIAL } from '../games';
 import { Icon, type IconName } from '../icons';
 import { disablePush, enablePush, onPushTap, pushState, type PushState } from '../push';
 import type { Conn } from '../socket';
-import { ART, ART_LINE, C, colorOf, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
+import { ART, ART_LINE, C, colorOf, FACE, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
 import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission, Shop } from '../types';
 import { Avatar, Btn, ConnBar, IconTile, Sheet, ui, Tap } from '../ui';
 
@@ -75,7 +75,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
     setShopOpen(true);
     api<Shop>('/api/shop', undefined, token).then(setShop).catch(() => notify('Could not load the shop'));
   };
-  const shopDo = (what: 'buy' | 'wear', id: string) => {
+  const shopDo = (what: 'buy' | 'wear' | 'freeze', id: string) => {
     api<Shop>(`/api/shop/${what}`, { id }, token)
       .then((v) => {
         setShop(v);
@@ -302,6 +302,32 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                   {missions.map((m) => (
                     <View key={m.id} style={[s.mDot, m.done && { backgroundColor: C.accent, borderColor: C.accent }]}>
                       {m.done && <Icon name="check" size={12} color={C.onAccent} />}
+                    </View>
+                  ))}
+                </View>
+              </Tap>
+            )}
+
+            {friendsReady && fl.friends.length < 3 && (
+              <Tap
+                onPress={() => {
+                  setTab('friends');
+                  setAddOpen(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Your first three friends. ${fl.friends.length} of 3`}
+                style={({ pressed }) => [s.progressRow, pressed && s.pressed]}>
+                <IconTile fill icon="account-multiple-plus" tint={ART[3]} size={44} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={ui.h2}>Your first 3 friends</Text>
+                  <Text style={ui.dim}>
+                    {fl.friends.length === 0 ? 'Games are better with people you know. Add one.' : `${fl.friends.length} of 3. Add someone you played with.`}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {[0, 1, 2].map((i) => (
+                    <View key={i} style={[s.mDot, i < fl.friends.length && { backgroundColor: C.accent, borderColor: C.accent }]}>
+                      {i < fl.friends.length && <Icon name="check" size={12} color={C.onAccent} />}
                     </View>
                   ))}
                 </View>
@@ -551,11 +577,11 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               </View>
             </View>
 
-            <Tap style={({ pressed }) => [ui.card, s.coinRow, pressed && { opacity: 0.85 }]} onPress={openShop} accessibilityRole="button" accessibilityLabel="Open the frame shop">
+            <Tap style={({ pressed }) => [ui.card, s.coinRow, pressed && { opacity: 0.85 }]} onPress={openShop} accessibilityRole="button" accessibilityLabel="Open the shop">
               <IconTile icon="circle-multiple" tint={C.accent} />
               <View style={{ flex: 1 }}>
                 <Text style={ui.h2}>{user.coins ?? 0} coins</Text>
-                <Text style={ui.dim}>Every game earns coins. Spend them on avatar frames.</Text>
+                <Text style={ui.dim}>Every game earns coins. Spend them on frames and streak freezes.</Text>
               </View>
               <Icon name="chevron-right" size={22} color={C.dim} />
             </Tap>
@@ -793,8 +819,26 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       </Sheet>
 
       <Sheet visible={shopOpen} onClose={() => setShopOpen(false)}>
-        <Text style={ui.h1}>Avatar frames</Text>
-        <Text style={ui.dim}>You have {shop?.coins ?? user.coins ?? 0} coins. Friends see your frame at the table.</Text>
+        <Text style={ui.h1}>Shop</Text>
+        <Text style={ui.dim}>You have {shop?.coins ?? user.coins ?? 0} coins. Every game earns more.</Text>
+        {shop && (
+          <View style={[ui.card, s.coinRow]}>
+            <IconTile icon="snowflake" tint={FACE[1]} />
+            <View style={{ flex: 1 }}>
+              <Text style={ui.h2}>Streak freeze</Text>
+              <Text style={ui.dim}>
+                Keeps your streak if you miss one day. You hold {shop.freezes} of {shop.freezeMax}.
+              </Text>
+            </View>
+            <Btn
+              small
+              label={shop.freezes >= shop.freezeMax ? 'Full' : `Buy · ${shop.freezePrice}`}
+              disabled={shop.freezes >= shop.freezeMax || shop.coins < shop.freezePrice}
+              onPress={() => shopDo('freeze', '')}
+            />
+          </View>
+        )}
+        <Text style={[ui.caption, { marginTop: 4 }]}>Avatar frames · friends see yours at the table</Text>
         <View style={s.shopGrid}>
           {(shop?.items ?? []).map((it) => {
             const wearing = shop?.frame === it.id;

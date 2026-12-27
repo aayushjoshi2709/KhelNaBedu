@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
+
+	"gameroom/server/internal/games"
 )
 
 func twoPlayerRoom(t *testing.T) *RoomState {
@@ -211,4 +213,58 @@ func TestSoloTableSeatsABotAtOnce(t *testing.T) {
 	if !r.playing() {
 		t.Fatal("the solo game did not start")
 	}
+}
+
+// At an online table the next game starts as soon as everyone present asks.
+func TestNextStartsEarly(t *testing.T) {
+	r := &RoomState{ID: "T", GameID: "tictactoe", Auto: true}
+	r.join(1, "a", "i", "c1")
+	r.join(2, "b", "i", "c2")
+	info := games.ByID("tictactoe")
+	if !r.begin(info) {
+		t.Fatal("game did not begin")
+	}
+	if err := r.handle(1, "a", inMsg{T: "next"}); err != nil || r.member(1).Ready {
+		t.Fatalf("next during a game should do nothing: %v", err)
+	}
+	for !r.game.Done() { // play it out with bot moves
+		moved := false
+		for _, id := range r.Players {
+			for _, mv := range games.BotMoves(r.game, seatOf(r, id)) {
+				if r.game.Act(seatOf(r, id), json.RawMessage(mv)) == nil {
+					moved = true
+					break
+				}
+			}
+			if moved {
+				break
+			}
+		}
+		if !moved {
+			t.Fatal("no move possible")
+		}
+	}
+	far := time.Now().Add(time.Minute).UnixMilli()
+	r.StartAt = far
+	r.handle(1, "a", inMsg{T: "next"})
+	if !r.member(1).Ready || r.StartAt != far {
+		t.Fatal("one of two ready must not start the game")
+	}
+	r.handle(2, "b", inMsg{T: "next"})
+	if r.StartAt > time.Now().UnixMilli() {
+		t.Fatal("everyone ready should start now")
+	}
+	r.begin(info)
+	if r.member(1).Ready || r.member(2).Ready {
+		t.Fatal("ready must clear when a game begins")
+	}
+}
+
+func seatOf(r *RoomState, id int64) int {
+	for i, p := range r.Players {
+		if p == id {
+			return i
+		}
+	}
+	return -1
 }

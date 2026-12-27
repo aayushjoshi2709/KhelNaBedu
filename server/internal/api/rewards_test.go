@@ -110,3 +110,22 @@ func TestMissions(t *testing.T) {
 		}
 	}
 }
+
+func TestFrozen(t *testing.T) {
+	day := "2026-12-27"
+	if l, used := frozen("2026-12-25", day, 1); l != "2026-12-26" || !used {
+		t.Fatal("one missed day with a freeze should count as yesterday")
+	}
+	if l, used := frozen("2026-12-25", day, 0); l != "2026-12-25" || used {
+		t.Fatal("no freeze, no cover")
+	}
+	if _, used := frozen("2026-12-24", day, 2); used {
+		t.Fatal("two missed days are not covered")
+	}
+	if _, used := frozen("2026-12-26", day, 1); used {
+		t.Fatal("a freeze is not used when no day was missed")
+	}
+	if _, used := frozen("", day, 1); used {
+		t.Fatal("a new player uses no freeze")
+	}
+}

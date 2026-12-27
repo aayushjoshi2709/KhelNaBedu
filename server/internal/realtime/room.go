@@ -40,6 +40,7 @@ type Member struct {
 	Conn  string `json:"conn"` // connection id, so a stale socket cannot evict a fresh one
 	Bot   bool   `json:"bot,omitempty"`
 	Frame string `json:"frame,omitempty"` // avatar frame, from the shop
+	Ready bool   `json:"ready,omitempty"` // asked for the next game at an online table
 }
 
 // RoomState is one table. It is stored whole in Redis and holds no pointers
@@ -143,10 +144,11 @@ func (r *RoomState) snapshot() []byte {
 		Away  bool   `json:"away"`
 		Bot   bool   `json:"bot,omitempty"`
 		Frame string `json:"frame,omitempty"`
+		Ready bool   `json:"ready,omitempty"`
 	}
 	members := make([]pub, len(r.Members))
 	for i, m := range r.Members {
-		members[i] = pub{m.ID, m.Name, m.Voice, m.Muted, m.Away != 0, m.Bot, m.Frame}
+		members[i] = pub{m.ID, m.Name, m.Voice, m.Muted, m.Away != 0, m.Bot, m.Frame, m.Ready}
 	}
 	var game json.RawMessage
 	if r.game != nil {
@@ -292,6 +294,9 @@ func (r *RoomState) begin(info *games.Info) bool {
 		return false
 	}
 	r.Players, r.game, r.Recorded = seats, info.New(len(seats)), false
+	for _, mem := range r.Members {
+		mem.Ready = false
+	}
 	r.say(0, "", info.Name+" started")
 	return true
 }
@@ -435,6 +440,22 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 			text = text[:maxChatLen]
 		}
 		r.say(uid, name, text)
+
+	case "next":
+		// Between games at an online table: once everyone present has asked
+		// for the next game, it starts now instead of after the countdown.
+		if !r.Auto || r.game == nil || !r.game.Done() {
+			return nil
+		}
+		me.Ready, r.changed = true, true
+		for _, mem := range r.Members {
+			if !mem.Bot && mem.Away == 0 && !mem.Ready {
+				return nil
+			}
+		}
+		if r.StartAt != 0 {
+			r.StartAt = time.Now().UnixMilli()
+		}
 
 	case "select":
 		if r.Auto {

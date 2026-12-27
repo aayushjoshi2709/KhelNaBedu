@@ -95,7 +95,8 @@ func Migrate(db *sql.DB) error {
 	}
 	// Coins and the looks bought with them: see shop.go.
 	if _, err := tx.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS coins INTEGER NOT NULL DEFAULT 0,
-		ADD COLUMN IF NOT EXISTS frame TEXT NOT NULL DEFAULT ''`); err != nil {
+		ADD COLUMN IF NOT EXISTS frame TEXT NOT NULL DEFAULT '',
+		ADD COLUMN IF NOT EXISTS freezes INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS owned (

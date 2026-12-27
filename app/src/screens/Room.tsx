@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef, type MutableRefObject } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { Banner, showInterstitial, showLongAd } from '../ads';
 
@@ -88,6 +88,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const me = room.players?.indexOf(user.id) ?? -1;
   const names = (room.players ?? []).map((id) => room.members.find((m) => m.id === id)?.name ?? 'Player');
   const info = games.find((x) => x.id === room.gameId);
+  const meIn = room.members.find((m) => m.id === user.id);
   const present = room.members.filter((m) => !m.away).length;
   const View_ = g ? GAME_VIEWS[room.gameId] : null;
 
@@ -156,6 +157,13 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     api<Mission[]>('/api/missions', undefined, token)
       .then((ms) => setNextUp(ms.filter((m) => !m.done).sort((a, b) => a.goal - a.have - (b.goal - b.have))[0] ?? null))
       .catch(() => {});
+  }, [earned]);
+  // The reward lands with a little movement: the XP pill pops in and the
+  // level bar fills up to where the player now stands.
+  const pop = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (!earned) return pop.setValue(0);
+    Animated.timing(pop, { toValue: 1, duration: 700, easing: Easing.out(Easing.back(1.6)), useNativeDriver: false }).start();
   }, [earned]);
   const span = Math.max(1, (user.nextAt ?? 1) - (user.levelAt ?? 0));
   const levelPct = Math.min(100, Math.max(4, (((user.xp ?? 0) - (user.levelAt ?? 0)) / span) * 100));
@@ -292,14 +300,14 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   <Text style={ui.h1}>{g.coop ? 'That was fun' : status}</Text>
                   {earned && (
                     <View style={s.earned}>
-                      <View style={s.xpPill}>
+                      <Animated.View style={[s.xpPill, { transform: [{ scale: pop.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1] }) }] }]}>
                         <Icon name="star-four-points" size={16} color={C.onAccent} />
                         <Text style={s.xpText}>+{user.gain} XP</Text>
-                      </View>
+                      </Animated.View>
                       <Text style={s.lucky}>+{user.gain} coins</Text>
                       {!!user.bonus && <Text style={s.lucky}>Lucky bonus +{user.bonus}</Text>}
                       <View style={s.lvlTrack}>
-                        <View style={[s.lvlFill, { width: `${levelPct}%` }]} />
+                        <Animated.View style={[s.lvlFill, { width: pop.interpolate({ inputRange: [0, 1], outputRange: ['0%', `${levelPct}%`], extrapolate: 'clamp' }) }]} />
                       </View>
                       <Text style={ui.dim}>
                         {(user.nextAt ?? 0) - (user.xp ?? 0)} XP to level {(user.level ?? 1) + 1}
@@ -317,9 +325,36 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                     </View>
                   )}
                   {auto ? (
-                    <Text style={ui.dim}>
-                      {room.startAt ? `Next game in ${startsIn}s · leave to stop` : 'Waiting for another player…'}
-                    </Text>
+                    <>
+                      {room.startAt ? (
+                        <Btn
+                          big
+                          style={{ alignSelf: 'stretch' }}
+                          disabled={!online || !!meIn?.ready}
+                          label={meIn?.ready ? `Starting in ${startsIn}s` : `Next game · ${startsIn}s`}
+                          onPress={() => conn.send({ t: 'next' })}
+                        />
+                      ) : (
+                        <Text style={ui.dim}>Waiting for another player…</Text>
+                      )}
+                      {room.members
+                        .filter((m) => m.id !== user.id && !m.bot && m.ready)
+                        .map((m) => (
+                          <Text key={`r${m.id}`} style={ui.dim}>
+                            {m.name} is ready for another
+                          </Text>
+                        ))}
+                      <Btn
+                        kind="text"
+                        disabled={!online}
+                        label={room.solo ? 'Try a different game' : 'New game with someone new'}
+                        onPress={() => {
+                          if (!room.solo) return conn.send({ t: 'quick' });
+                          const pool = games.filter((x) => x.id !== room.gameId && !SOCIAL.includes(x.id));
+                          conn.send({ t: 'solo', game: pool[Math.floor(Math.random() * pool.length)]?.id ?? room.gameId });
+                        }}
+                      />
+                    </>
                   ) : (
                     !isHost && <Text style={ui.dim}>Waiting for the host to start the next game…</Text>
                   )}

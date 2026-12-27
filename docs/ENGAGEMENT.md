@@ -76,3 +76,22 @@ reading of them.
 7. Weekly friends leaderboard. **Built.** Ranks by games played, not wins, so
    showing up is what counts; starts again every Monday (goal gradient: the
    gap to the friend above is always small and fresh).
+
+
+## What the wider reading adds (27 December 2026)
+
+Six web searches, about sixty results, read as search summaries and not as
+full articles. Most are practitioner and vendor posts, so they are opinion
+with a few numbers, not proof. Company blogs (Duolingo) and the two papers
+are the firmer ones.
+
+| Finding | Source | What it means here | Status |
+|---|---|---|---|
+| Early friends predict staying: Facebook aimed at 7 friends in 10 days; a walkie-talkie app tripled 30-day retention by getting 3 friends in 3 days; a study of a fitness network saw 17% better one-year retention after a first connection | a16z, Amplitude, Mode, arXiv 1612.03053 | Home shows "Your first 3 friends" with progress until there are three | Built |
+| A loop should finish in one short sitting and lead straight to another | Game Developer, GDevelop, GameAnalytics | `Next game` button on the end card; starts at once when everyone asks | Built |
+| Feedback should make a reward felt, but too much hides what matters | arXiv 2011.09201, NN/g, UXmatters | The XP pill pops and the level bar fills on the end card; nothing else moves | Built |
+| A streak freeze keeps people who miss a day; a shared streak with a friend is a stronger reason than a solo one | Duolingo blog (streak, friend streak) | Friend streaks exist; a streak freeze costs 100 coins, covers one missed day, two held at most | Built |
+| The first seven days decide most of it | Lenny's Newsletter interview with Duolingo | First-week missions that walk a new player to a first friend | To do |
+| Rewards alone wear off; autonomy and purpose last | OneSignal | Keep the weight on friends and choice of game, not on bigger prizes | Rule |
+| Fairness test: would this still feel fair if the player saw exactly how it works? | Moburst | Applied to every item above; coins, lucky bonus and streak rules are all shown to the player | Rule |
+| Attention-capturing dark patterns are linked to worse wellbeing | arXiv 2303.00476, 2104.03010 | No fake scarcity, guilt messages or exits made hard | Rule |

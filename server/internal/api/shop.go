@@ -55,15 +55,18 @@ func (a *App) frameOf(uid int64) string {
 }
 
 type shopView struct {
-	Coins int        `json:"coins"`
-	Frame string     `json:"frame"`
-	Items []shopItem `json:"items"`
+	Freezes     int        `json:"freezes"`
+	FreezePrice int        `json:"freezePrice"`
+	FreezeMax   int        `json:"freezeMax"`
+	Coins       int        `json:"coins"`
+	Frame       string     `json:"frame"`
+	Items       []shopItem `json:"items"`
 }
 
 func (a *App) shopFor(uid int64) (shopView, error) {
-	v := shopView{Items: make([]shopItem, len(shopItems))}
+	v := shopView{Items: make([]shopItem, len(shopItems)), FreezePrice: freezePrice, FreezeMax: freezeMax}
 	copy(v.Items, shopItems)
-	if err := a.db.QueryRow(`SELECT coins, frame FROM users WHERE id = $1`, uid).Scan(&v.Coins, &v.Frame); err != nil {
+	if err := a.db.QueryRow(`SELECT coins, frame, freezes FROM users WHERE id = $1`, uid).Scan(&v.Coins, &v.Frame, &v.Freezes); err != nil {
 		return v, err
 	}
 	rows, err := a.db.Query(`SELECT item FROM owned WHERE uid = $1`, uid)
@@ -130,6 +133,32 @@ func (a *App) shopBuy(w http.ResponseWriter, r *http.Request, c claims) {
 	}
 	if err := tx.Commit(); err != nil {
 		fail(w, 500, "Could not buy that")
+		return
+	}
+	a.shop(w, r, c)
+}
+
+// A streak freeze covers one missed day (see frozen in rewards.go). A player
+// can hold two at most, so a streak still means showing up.
+const (
+	freezePrice = 100
+	freezeMax   = 2
+)
+
+func (a *App) shopFreeze(w http.ResponseWriter, r *http.Request, c claims) {
+	res, err := a.db.Exec(`UPDATE users SET coins = coins - $2, freezes = freezes + 1
+		WHERE id = $1 AND coins >= $2 AND freezes < $3`, c.UID, freezePrice, freezeMax)
+	if err != nil {
+		fail(w, 500, "Could not buy that")
+		return
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		v, _ := a.shopFor(c.UID)
+		if v.Freezes >= freezeMax {
+			fail(w, 409, "You can hold two freezes at most")
+		} else {
+			fail(w, 402, "Not enough coins yet")
+		}
 		return
 	}
 	a.shop(w, r, c)

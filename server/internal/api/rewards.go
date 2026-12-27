@@ -76,6 +76,16 @@ func nextStreak(streak int, last, day string) int {
 
 // shownStreak is the streak a player sees: a streak that was not continued
 // yesterday or today is over.
+// frozen applies a streak freeze: a player who missed exactly one day and
+// holds a freeze is treated as having played yesterday. It returns the day to
+// count as last played and whether a freeze is used up by it.
+func frozen(last, day string, freezes int) (string, bool) {
+	if freezes > 0 && last != "" && last == dayBefore(dayBefore(day)) {
+		return dayBefore(day), true
+	}
+	return last, false
+}
+
 func shownStreak(streak int, last, day string) int {
 	if last == day || last == dayBefore(day) {
 		return streak
@@ -130,11 +140,15 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 		if err != nil {
 			continue
 		}
-		var streak int
+		var streak, freezes int
 		var last string
-		if tx.QueryRow(`SELECT streak, coalesce(last_play::text, '') FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&streak, &last) != nil {
+		if tx.QueryRow(`SELECT streak, coalesce(last_play::text, ''), freezes FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&streak, &last, &freezes) != nil {
 			tx.Rollback()
 			continue
+		}
+		last, used := frozen(last, day, freezes)
+		if used {
+			tx.Exec(`UPDATE users SET freezes = freezes - 1 WHERE id = $1 AND freezes > 0`, id)
 		}
 		r := rewardFor(streak, last, day, won[id] && !practice, friend, rand.Float64())
 		w, p := 0, 1
