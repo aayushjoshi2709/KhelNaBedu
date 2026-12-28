@@ -1,8 +1,11 @@
 # Voice relay (coturn). Phones on mobile data often cannot reach each other
 # directly; their audio then goes through this. It uses the server's own
 # network: UDP and TCP 3478, and UDP 49160-49200 for the audio itself.
-# The login comes from the secret khelnabedu-optional (TURN_USER, TURN_PASS),
-# the same values the backend hands to the app.
+# There is no fixed login. The backend gives each signed-in player a short-lived
+# one, made with TURN_SECRET from the secret khelnabedu-optional; coturn checks
+# it with the same secret and counts --user-quota for each player. The key is
+# required on purpose: without it this does not start, rather than running with
+# a secret anyone could guess.
 apiVersion: apps/v1
 kind: Deployment
 metadata: { name: turn, namespace: khelnabedu }
@@ -24,9 +27,11 @@ spec:
             - "--min-port=49160"
             - "--max-port=49200"
             - "--fingerprint"
-            - "--lt-cred-mech"
+            # Short-lived logins, "<expiry>:<user id>" (this also turns on
+            # the long-term credential mechanism).
+            - "--use-auth-secret"
+            - "--static-auth-secret=$(TURN_SECRET)"
             - "--realm=khelnabedu"
-            - "--user=$(TURN_USER):$(TURN_PASS)"
             - "--external-ip=$(HOST_IP)"
             - "--no-cli"
             - "--no-tls"
@@ -38,13 +43,12 @@ spec:
             - "--denied-peer-ip=192.168.0.0-192.168.255.255"
             - "--denied-peer-ip=127.0.0.0-127.255.255.255"
             - "--denied-peer-ip=169.254.0.0-169.254.255.255"
+            # Per player: one for each other talker, at most 7 at a full table.
             - "--user-quota=12"
             - "--total-quota=200"
           env:
             - name: HOST_IP
               valueFrom: { fieldRef: { fieldPath: status.hostIP } }
-            - name: TURN_USER
-              valueFrom: { secretKeyRef: { name: khelnabedu-optional, key: TURN_USER } }
-            - name: TURN_PASS
-              valueFrom: { secretKeyRef: { name: khelnabedu-optional, key: TURN_PASS } }
+            - name: TURN_SECRET
+              valueFrom: { secretKeyRef: { name: khelnabedu-optional, key: TURN_SECRET } }
           resources: { requests: { cpu: 50m, memory: 64Mi } }

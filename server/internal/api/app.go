@@ -150,13 +150,18 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 }
 
 // config tells clients how to set up voice. Phones on mobile data usually
-// cannot reach each other directly, so production needs a TURN relay.
+// cannot reach each other directly, so production needs a TURN relay. Anyone
+// may ask, but only a signed-in player is given a login for it (see turn.go).
 func (a *App) config(w http.ResponseWriter, r *http.Request) {
 	ice := []map[string]any{{"urls": env("STUN_URL", "stun:stun.l.google.com:19302")}}
-	if u := os.Getenv("TURN_URL"); u != "" {
-		ice = append(ice, map[string]any{"urls": u, "username": os.Getenv("TURN_USER"), "credential": os.Getenv("TURN_PASS")})
+	out := map[string]any{"signIn": append([]string{}, oauthProviders()...), "keepDays": keepDays()}
+	if relay, ok := a.relay(r); ok {
+		ice = append(ice, relay)
+		out["turnTtl"] = int(turnTTL / time.Second) // seconds the login lasts
 	}
-	writeJSON(w, 200, map[string]any{"iceServers": ice, "signIn": append([]string{}, oauthProviders()...), "keepDays": keepDays()})
+	out["iceServers"] = ice
+	w.Header().Set("Cache-Control", "no-store") // it can carry a login
+	writeJSON(w, 200, out)
 }
 
 func cors(next http.Handler) http.Handler {
