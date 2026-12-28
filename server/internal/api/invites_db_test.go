@@ -311,6 +311,221 @@ func TestAnInviteOutlastsTheAskerLeavingTheApp(t *testing.T) {
 	}
 }
 
+// A phone app in the background is still connected, but nobody is looking.
+func TestAnInviteReachesAnAppInTheBackground(t *testing.T) {
+	a := deletionApp(t)
+	t.Cleanup(a.hub.Drain)
+	ctx := context.Background()
+	amy := a.testAccount(t, "amy", "secret1")
+	bo := a.testAccount(t, "bo", "secret1")
+	cy := a.testAccount(t, "cy", "secret1") // has no phone to push to
+	if _, err := a.db.Exec(`INSERT INTO friends (a, b, accepted) VALUES ($1, $2, TRUE), ($1, $3, TRUE)`, amy, bo, cy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.db.Exec(`INSERT INTO devices (token, uid) VALUES ('ExponentPushToken[bo]', $1)`, bo); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.Handler())
+	defer srv.Close()
+	got := pushes(t)
+
+	// wait polls until a presence key is there, or gone.
+	wait := func(key string, uid int64, there bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for (a.rdb.Exists(ctx, fmt.Sprintf("%s:%d", key, uid)).Val() != 0) != there {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s:%d: want there=%v", key, uid, there)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	// shown is how amy's friends list has someone.
+	shown := func(who int64) (online, reach bool, room string) {
+		t.Helper()
+		_, out := a.as(t, amy, "GET", "/api/friends", nil)
+		for _, f := range out["friends"].([]any) {
+			if f := f.(map[string]any); f["id"] == float64(who) {
+				room, _ = f["room"].(string)
+				return f["online"] == true, f["reach"] == true, room
+			}
+		}
+		t.Fatalf("%d is not in the friends list", who)
+		return
+	}
+	say := func(c *websocket.Conn, kind string) {
+		t.Helper()
+		if err := c.WriteJSON(map[string]any{"t": kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host := dialAs(t, a, srv, amy)
+	table := ""
+	invite := func(to int64) map[string]any {
+		t.Helper()
+		a.rdb.Del(ctx, fmt.Sprintf("gr:inv:%d:%d", amy, to), fmt.Sprintf("gr:push:invite:%d:%d", amy, to))
+		host.WriteJSON(map[string]any{"t": "invite", "to": to})
+		return until(t, host, "an answer", func(m map[string]any) bool {
+			if m["t"] == "joined" {
+				table = m["room"].(string)
+			}
+			return m["t"] == "invited" || m["t"] == "error"
+		})
+	}
+	word := func(c *websocket.Conn) map[string]any {
+		t.Helper()
+		return until(t, c, "word of the invite", func(m map[string]any) bool { return m["t"] == "invite" || m["t"] == "missed" })
+	}
+
+	guest := dialAs(t, a, srv, bo)
+	wait("gr:on", bo, true)
+	say(guest, "background")
+	wait("gr:on", bo, false)
+	wait("gr:bg", bo, true)
+	if online, reach, _ := shown(bo); online || !reach {
+		t.Errorf("bo in the background: online %v, reachable %v", online, reach)
+	}
+	// Both ways: the phone buzzes, and the app has the invite for when it is seen.
+	if m := invite(bo); m["t"] != "invited" || m["push"] != true {
+		t.Fatalf("inviting bo in the background: %v", m)
+	}
+	sent(t, got, true)
+	if m := word(guest); m["t"] != "invite" || m["room"] != table {
+		t.Fatalf("over the connection bo got %v", m)
+	}
+	say(guest, "foreground")
+	if m := word(guest); m["t"] != "invite" || m["room"] != table {
+		t.Fatalf("on coming back bo got %v", m)
+	}
+	wait("gr:on", bo, true)
+	wait("gr:bg", bo, false)
+	if n := a.rdb.Exists(ctx, fmt.Sprintf("gr:pend:%d", bo)).Val(); n != 0 {
+		t.Error("the invite is still waiting after bo saw it")
+	}
+
+	// Waiting at a table, bo can be joined, so still shows as online.
+	guest.WriteJSON(map[string]any{"t": "join", "room": table})
+	until(t, guest, "a seat", typed("joined"))
+	say(guest, "background")
+	wait("gr:bg", bo, true)
+	if online, _, room := shown(bo); !online || room != table {
+		t.Errorf("bo waiting at the table in the background: online %v, room %q", online, room)
+	}
+	if m := invite(bo); m["push"] != true {
+		t.Errorf("inviting bo, away from a table: %v", m)
+	}
+	sent(t, got, true) // though shown as online, bo is not looking
+	word(guest)
+	say(guest, "foreground")
+	guest.WriteJSON(map[string]any{"t": "leave"})
+	until(t, guest, "leaving", typed("left"))
+
+	// Left again before the friend who asked went.
+	say(guest, "background")
+	wait("gr:bg", bo, true)
+	invite(bo)
+	sent(t, got, true)
+	word(guest)
+	host.WriteJSON(map[string]any{"t": "leave"})
+	until(t, host, "leaving", typed("left"))
+	say(guest, "foreground")
+	if m := word(guest); m["t"] != "missed" || m["from"] != float64(amy) {
+		t.Fatalf("after amy left bo got %v", m)
+	}
+	hangUp(t, a, guest, bo)
+
+	// An app that connects from the background is not handed what waits for it
+	// until it is in front.
+	invite(bo)
+	sent(t, got, true)
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?away=1&token=" + a.sign(bo, a.username(bo))
+	guest, _, err := websocket.DefaultDialer.Dial(u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { guest.Close() })
+	wait("gr:bg", bo, true)
+	say(guest, "ping")
+	until(t, guest, "the pong", func(m map[string]any) bool {
+		if m["t"] == "invite" || m["t"] == "missed" {
+			t.Errorf("handed to an app in the background: %v", m)
+		}
+		return m["t"] == "pong"
+	})
+	say(guest, "foreground")
+	if m := word(guest); m["t"] != "invite" || m["room"] != table {
+		t.Fatalf("on coming to the front bo got %v", m)
+	}
+
+	// With no phone to push to, the app in the background is still reached,
+	// and the friends list still offers to ask.
+	other := dialAs(t, a, srv, cy)
+	wait("gr:on", cy, true)
+	say(other, "background")
+	wait("gr:bg", cy, true)
+	if online, reach, _ := shown(cy); online || !reach {
+		t.Errorf("cy, no phone, in the background: online %v, reachable %v", online, reach)
+	}
+	if m := invite(cy); m["t"] != "invited" || m["push"] != true {
+		t.Fatalf("inviting cy in the background: %v", m)
+	}
+	sent(t, got, false)
+	word(other)
+	// Appearing offline, cy is answered for like anyone who is not there.
+	a.as(t, cy, "POST", "/api/settings", map[string]any{"hidden": true})
+	if online, reach, _ := shown(cy); online || reach {
+		t.Errorf("hidden cy in the background: online %v, reachable %v", online, reach)
+	}
+	if m := invite(cy); m["msg"] != "They are offline and can't be notified right now" {
+		t.Errorf("inviting hidden cy in the background: %v", m)
+	}
+}
+
+// When a player's app dials again before the old connection is gone, the old
+// one closing must not say where the player is.
+func TestAReplacedConnectionSaysNothing(t *testing.T) {
+	a := deletionApp(t)
+	t.Cleanup(a.hub.Drain)
+	ctx := context.Background()
+	bo := a.testAccount(t, "bo", "secret1")
+	srv := httptest.NewServer(a.Handler())
+	defer srv.Close()
+	on := func() string { return a.rdb.Get(ctx, fmt.Sprintf("gr:on:%d", bo)).Val() }
+	// stays fails if where bo is changes while the old connection goes.
+	stays := func(want string) {
+		t.Helper()
+		for deadline := time.Now().Add(700 * time.Millisecond); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if got := on(); got != want {
+				t.Fatalf("bo shows as %q, want %q", got, want)
+			}
+		}
+	}
+
+	old := dialAs(t, a, srv, bo)
+	old.WriteJSON(map[string]any{"t": "create", "game": "ludo"})
+	table := until(t, old, "a table", typed("joined"))["room"].(string)
+	// The app dials again, from the background, and walks back to its table.
+	u := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws?away=1&token=" + a.sign(bo, a.username(bo))
+	next, _, err := websocket.DefaultDialer.Dial(u, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { next.Close() })
+	next.WriteJSON(map[string]any{"t": "join", "room": table})
+	until(t, next, "the seat again", typed("joined"))
+	closes(t, old)
+	stays(table)
+
+	// And one that has itself gone again is not brought back by the old one.
+	old = dialAs(t, a, srv, bo)
+	old.WriteJSON(map[string]any{"t": "create", "game": "ludo"})
+	until(t, old, "a table", typed("joined"))
+	brief := dialAs(t, a, srv, bo)
+	hangUp(t, a, brief, bo)
+	closes(t, old)
+	stays("")
+}
+
 // A table that cannot be joined does not cost the seat one has.
 func TestJoiningAGoneTableKeepsYourSeat(t *testing.T) {
 	a := deletionApp(t)

@@ -27,7 +27,9 @@ sign-in and Home screens once the browser offers to install (after a click and
 about 30 seconds on the first visit). On an iPhone there is no button: use
 Share, then Add to Home Screen. `sw.js` is registered only in production
 builds; it fetches the page fresh when online, so a release shows on the next
-load, and keeps the app opening when there is no network.
+load, and keeps the app opening when there is no network. To take it out again,
+ship a `sw.js` that clears its caches and unregisters itself: deleting the file
+leaves it running in browsers that already have it.
 
 ### Android
 

@@ -1,3 +1,4 @@
+import { AppState, Platform } from 'react-native';
 import { WS_URL } from './config';
 
 type Handler = (msg: any) => void;
@@ -11,6 +12,20 @@ export class Conn {
   private retry = 0;
   private rejoining = false;
   room: string | null = null;
+  // A phone app in the background stays connected for a while, though nobody
+  // is looking at it. The server is told, so that an invite also reaches the
+  // phone as a notification. A browser tab behind another is left alone: the
+  // web has no push.
+  private away = Platform.OS !== 'web' && AppState.currentState === 'background';
+  private watch =
+    Platform.OS === 'web'
+      ? null
+      : AppState.addEventListener('change', (state) => {
+          // 'inactive' is passing: the iPhone's control centre, a call banner.
+          if (state === 'inactive' || this.away === (state === 'background')) return;
+          this.away = state === 'background';
+          this.tellAway();
+        });
 
   constructor(
     private token: string,
@@ -20,13 +35,19 @@ export class Conn {
     this.open();
   }
 
+  private tellAway() {
+    this.send({ t: this.away ? 'background' : 'foreground' });
+  }
+
   private open() {
     if (this.stopped) return;
-    const ws = new WebSocket(`${WS_URL}/ws?token=${encodeURIComponent(this.token)}`);
+    const away = this.away;
+    const ws = new WebSocket(`${WS_URL}/ws?token=${encodeURIComponent(this.token)}${away ? '&away=1' : ''}`);
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
       this.onStatus(true);
+      if (this.away !== away) this.tellAway(); // it changed while connecting
       if (this.room) {
         this.rejoining = true;
         this.send({ t: 'join', room: this.room });
@@ -73,6 +94,7 @@ export class Conn {
 
   close() {
     this.stopped = true;
+    this.watch?.remove();
     // A connection closed on purpose reports nothing more. Its close event can
     // arrive after the connection that replaced it is already up, and would
     // otherwise mark the app as offline while it is online.

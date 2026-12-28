@@ -7,10 +7,16 @@ import (
 	"log"
 	"strconv"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // Online status is not stored in Postgres: each instance keeps a short-lived
 // Redis key per connected player, holding the table they sit at ("-" if none).
+// A phone app says when it goes to the background. Nobody is looking at it
+// then, so it shows as online only while it waits at a table, where a friend
+// can still join; a second key says the app is still there to hand an invite
+// to.
 
 const (
 	presenceTTL = 20 * time.Second
@@ -18,67 +24,116 @@ const (
 )
 
 func keyOnline(uid int64) string { return "gr:on:" + strconv.FormatInt(uid, 10) }
+func keyAway(uid int64) string   { return "gr:bg:" + strconv.FormatInt(uid, 10) }
 
-// setWhere records where a connected player is and publishes it.
-func (h *Hub) setWhere(uid int64, room string) {
+// mark writes what is known of one connected player.
+func mark(pipe redis.Pipeliner, uid int64, room string, away bool) {
+	ctx := context.Background()
+	if away {
+		pipe.Set(ctx, keyAway(uid), 1, presenceTTL)
+	}
+	if away && room == noTable {
+		pipe.Del(ctx, keyOnline(uid))
+	} else {
+		pipe.Set(ctx, keyOnline(uid), room, presenceTTL)
+	}
+}
+
+// inBackground reports whether a player's connection here is from an app in
+// the background. h.mu must be held.
+func (h *Hub) inBackground(uid int64) bool {
+	c := h.clients[uid]
+	return c != nil && c.away.Load()
+}
+
+// setWhere records where a connected player is and publishes it. A connection
+// that another has replaced has nothing more to say.
+func (h *Hub) setWhere(c *Client, room string) {
 	if room == "" {
 		room = noTable
 	}
 	h.mu.Lock()
-	h.where[uid] = room
+	if h.clients[c.id] != c {
+		h.mu.Unlock()
+		return
+	}
+	h.where[c.id] = room
+	away := c.away.Load()
 	h.mu.Unlock()
-	h.rdb.Set(context.Background(), keyOnline(uid), room, presenceTTL)
+	pipe := h.rdb.Pipeline()
+	if !away {
+		pipe.Del(context.Background(), keyAway(c.id))
+	}
+	mark(pipe, c.id, room, away)
+	pipe.Exec(context.Background())
+}
+
+// setAway notes that the app went to the background, or came back. Back in
+// front, the player is shown what was asked of them meanwhile.
+func (c *Client) setAway(away bool) {
+	if c.away.Swap(away) == away {
+		return
+	}
+	c.hub.setWhere(c, c.room)
+	if !away {
+		c.hub.deliverInvites(c)
+	}
 }
 
 func (h *Hub) clearWhere(uid int64) {
 	h.mu.Lock()
 	delete(h.where, uid)
 	h.mu.Unlock()
-	h.rdb.Del(context.Background(), keyOnline(uid))
+	h.rdb.Del(context.Background(), keyOnline(uid), keyAway(uid))
 }
 
 // refreshPresence keeps this instance's players marked online. Writing the
 // value each time also repairs a key another instance deleted during a
 // reconnect.
 func (h *Hub) refreshPresence() {
+	type at struct {
+		room string
+		away bool
+	}
 	h.mu.Lock()
-	where := make(map[int64]string, len(h.where))
+	all := make(map[int64]at, len(h.where))
 	for uid, room := range h.where {
-		where[uid] = room
+		all[uid] = at{room, h.inBackground(uid)}
 	}
 	h.mu.Unlock()
-	if len(where) == 0 {
+	if len(all) == 0 {
 		return
 	}
 	pipe := h.rdb.Pipeline()
-	for uid, room := range where {
-		pipe.Set(context.Background(), keyOnline(uid), room, presenceTTL)
+	for uid, p := range all {
+		mark(pipe, uid, p.room, p.away)
 	}
 	pipe.Exec(context.Background())
 }
 
-// Presence reports, for each player id, whether they are connected and the
-// table they sit at ("" when at none).
-func (h *Hub) Presence(ids []int64) (online []bool, room []string) {
-	online, room = make([]bool, len(ids)), make([]string, len(ids))
+// Presence reports, for each player id, whether they show as online, the table
+// they sit at ("" when at none), and whether their app is in the background.
+func (h *Hub) Presence(ids []int64) (online []bool, room []string, away []bool) {
+	online, room, away = make([]bool, len(ids)), make([]string, len(ids)), make([]bool, len(ids))
 	if len(ids) == 0 {
 		return
 	}
-	keys := make([]string, len(ids))
+	keys := make([]string, 2*len(ids))
 	for i, id := range ids {
-		keys[i] = keyOnline(id)
+		keys[i], keys[len(ids)+i] = keyOnline(id), keyAway(id)
 	}
 	vals, err := h.rdb.MGet(context.Background(), keys...).Result()
 	if err != nil {
 		return
 	}
-	for i, v := range vals {
-		if at, ok := v.(string); ok {
+	for i := range ids {
+		if at, ok := vals[i].(string); ok {
 			online[i] = true
 			if at != noTable {
 				room[i] = at
 			}
 		}
+		away[i] = vals[len(ids)+i] != nil
 	}
 	return
 }
@@ -87,9 +142,10 @@ func (h *Hub) Presence(ids []int64) (online []bool, room []string) {
 // first if they are not at a table. The friend gets it wherever they are
 // connected. A friend who is not in the app gets a push on their phone if
 // they allowed notifications, and the invite waits for them to open the app;
-// otherwise it is refused. Someone who appears offline is answered for in the
-// same way, so asking does not give them away, though an invite that goes
-// through also reaches them in the app.
+// otherwise it is refused. An app in the background gets both the push and the
+// invite itself, so it is never refused. Someone who appears offline is
+// answered for as if they were not connected, so asking does not give them
+// away, though an invite that goes through also reaches them in the app.
 func (c *Client) invite(to int64, game string) error {
 	h := c.hub
 	if h.AreFriends == nil || !h.AreFriends(c.id, to) {
@@ -99,9 +155,11 @@ func (c *Client) invite(to int64, game string) error {
 	if n, _ := h.rdb.Exists(context.Background(), keyOnline(to)).Result(); n == 0 {
 		online = false
 	}
+	n, _ := h.rdb.Exists(context.Background(), keyAway(to)).Result()
+	away := n != 0
 	// Asked either way, so that the answer takes as long for someone offline.
 	hidden := h.Hidden != nil && h.Hidden(to)
-	seen := online && !hidden
+	seen := online && !away && !hidden
 	gameName := "" // named only when the invite is for one game
 	if info := games.ByID(game); info != nil {
 		gameName = info.Name
@@ -111,7 +169,8 @@ func (c *Client) invite(to int64, game string) error {
 		if gameName != "" {
 			text = c.name + " wants to play " + gameName + " with you"
 		}
-		if h.Notify == nil || !h.Notify(to, c.id, "invite", "Come and play", text, map[string]any{"kind": "invite", "from": c.id}) {
+		pushed := h.Notify != nil && h.Notify(to, c.id, "invite", "Come and play", text, map[string]any{"kind": "invite", "from": c.id})
+		if !pushed && (hidden || !away) {
 			return userErr("They are offline and can't be notified right now")
 		}
 	}
@@ -137,7 +196,7 @@ func (c *Client) invite(to int64, game string) error {
 	// The push names no table: the invite is kept here until they open the app.
 	// It is kept before it is published, so someone who connects in between
 	// gets it one way or the other.
-	if !online {
+	if !online || away {
 		h.keepInvite(to, c.id, pendingInvite{Room: c.room, Name: c.name, Game: gameName, At: time.Now().UnixMilli()})
 	}
 	body, _ := json.Marshal(map[string]any{"t": "invite", "from": c.id, "name": c.name, "room": c.room, "game": gameName})
@@ -199,7 +258,7 @@ func (h *Hub) deliverInvites(c *Client) {
 		return
 	}
 	var open, closed *pendingInvite
-	var from int64
+	var from, left int64
 	for field, v := range kept.Val() {
 		uid, err := strconv.ParseInt(field, 10, 64)
 		in := &pendingInvite{}
@@ -219,14 +278,15 @@ func (h *Hub) deliverInvites(c *Client) {
 				open, from = in, uid
 			}
 		case closed == nil || in.At > closed.At:
-			closed = in
+			closed, left = in, uid
 		}
 	}
 	switch {
 	case open != nil:
 		c.send1(map[string]any{"t": "invite", "from": from, "name": open.Name, "room": open.Room, "game": open.Game})
 	case closed != nil:
-		c.send1(map[string]any{"t": "missed", "name": closed.Name})
+		// Named by id too: the app may be showing the invite it got earlier.
+		c.send1(map[string]any{"t": "missed", "from": left, "name": closed.Name})
 	}
 }
 
@@ -252,6 +312,6 @@ func (h *Hub) seated(room string, uid int64) bool {
 	case now.Sub(time.UnixMilli(m.Away)) > r.grace(uid, now):
 		return false
 	}
-	n, err := h.rdb.Exists(ctx, keyOnline(uid)).Result()
+	n, err := h.rdb.Exists(ctx, keyOnline(uid), keyAway(uid)).Result()
 	return err == nil && n == 0
 }

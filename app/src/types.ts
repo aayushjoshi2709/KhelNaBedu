@@ -34,7 +34,7 @@ export type Friend = {
   name: string;
   online: boolean;
   room: string;
-  reach?: boolean; // shown offline, but an invite can reach their phone
+  reach?: boolean; // shown offline, but an invite can still get to them
   fav?: boolean;
   streak?: number;
   today?: boolean;

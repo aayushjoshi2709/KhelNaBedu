@@ -116,6 +116,7 @@ are the firmer ones.
 | Idea | Source | What it means here | Status |
 |---|---|---|---|
 | At a table that is a player short, asking a friend should take one tap | Fogg: when someone already wants to play, take steps out; *Hooked*: the invite is the trigger that brings the friend back | `Invite a friend` at a table lists the friends who can be asked now (online, or away with a phone to notify). Sharing the code stays for everyone else | Built: the list opens from the table's `Invite a friend` button and `+` tile when someone can be asked, names a friend who is online in the line under the game, and keeps the asker's seat for an away friend |
+| An invite must reach a friend who has just left the app | Eyal, *Hooked*: the external trigger (above); code reading: a phone app in the background stays connected for up to a minute or more, so the invite goes down a socket nobody is looking at and no push is sent | The phone app says when it goes to the background and when it comes back. While it is away an invite is pushed to the phone as well, and a player who is not waiting at a table no longer shows as online. A hidden player is answered for as before | Built: friends still get an Invite button for someone whose app is in the background, with or without notifications. Tried on an iPhone simulator, not on Android, and no real push end to end |
 
 ## Colour, mood and attention (27 December 2026)
 

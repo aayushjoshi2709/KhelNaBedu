@@ -294,5 +294,5 @@ func (a *App) ws(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	a.hub.Serve(conn, c.UID, c.Name)
+	a.hub.Serve(conn, c.UID, c.Name, r.URL.Query().Get("away") == "1")
 }

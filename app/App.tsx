@@ -165,6 +165,7 @@ export default function App() {
             notify(m.push ? 'Invite sent. Stay here; they may not see it soon.' : 'Invite sent');
             break;
           case 'missed': // invited while away, and the table is gone
+            setInvite((i) => (i?.from === m.from ? null : i));
             notify(`${m.name} invited you, but has left that table`);
             break;
           case 'error':

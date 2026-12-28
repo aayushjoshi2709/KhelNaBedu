@@ -591,6 +591,7 @@ type Client struct {
 	// deleted is set once the account is deleted: nothing more is taken from
 	// this connection, and its seat is not held.
 	deleted atomic.Bool
+	away    atomic.Bool // the app is in the background: see presence.go
 }
 
 // register adds a connection; an older connection of the same user, here or
@@ -603,7 +604,7 @@ func (h *Hub) register(c *Client) {
 	if old != nil {
 		old.kicked()
 	}
-	h.setWhere(c.id, "")
+	h.setWhere(c, "")
 	b, _ := json.Marshal(map[string]any{"kick": c.id, "inst": h.inst})
 	h.rdb.Publish(context.Background(), chanCtl, b)
 }
@@ -722,7 +723,7 @@ func (c *Client) exit(deliberate bool) {
 	}
 	id := c.room
 	c.room = ""
-	c.hub.setWhere(c.id, "")
+	c.hub.setWhere(c, "")
 	c.hub.update(id, func(r *RoomState) error {
 		switch {
 		case c.deleted.Load():
@@ -786,7 +787,7 @@ func (c *Client) enter(id string) error {
 		return err
 	}
 	c.room = id
-	c.hub.setWhere(c.id, id)
+	c.hub.setWhere(c, id)
 	c.send1(map[string]any{"t": "joined", "room": id, "chat": r.Chat})
 	c.sendRaw(r.snapshot())
 	return nil
@@ -853,6 +854,8 @@ func (c *Client) readPump() {
 			c.send1(map[string]any{"t": "left"})
 		case "ping":
 			c.send1(map[string]any{"t": "pong"})
+		case "background", "foreground":
+			c.setAway(m.T == "background")
 		case "rtc": // WebRTC signalling: relayed to one member, wherever they are connected
 			if c.room != "" && m.To != 0 {
 				body, _ := json.Marshal(map[string]any{"t": "rtc", "from": c.id, "data": m.Data})
@@ -936,9 +939,11 @@ func (h *Hub) Inst() string { return h.inst }
 // Draining reports whether this instance is shutting down.
 func (h *Hub) Draining() bool { return h.draining.Load() }
 
-// Serve runs one player's connection until it closes.
-func (h *Hub) Serve(conn *websocket.Conn, uid int64, name string) {
+// Serve runs one player's connection until it closes. away is set when the app
+// connects from the background.
+func (h *Hub) Serve(conn *websocket.Conn, uid int64, name string, away bool) {
 	cl := &Client{id: uid, name: name, cid: RandID(8), conn: conn, send: make(chan []byte, 128), hub: h}
+	cl.away.Store(away)
 	h.conns.Add(1)
 	h.register(cl)
 	go cl.writePump()
@@ -946,8 +951,8 @@ func (h *Hub) Serve(conn *websocket.Conn, uid int64, name string) {
 	// early for the deletion to have found this connection.
 	if h.Exists != nil && !h.Exists(uid) {
 		cl.gone()
-	} else {
-		h.deliverInvites(cl)
+	} else if !away {
+		h.deliverInvites(cl) // otherwise when it comes to the front
 	}
 	cl.readPump()
 }

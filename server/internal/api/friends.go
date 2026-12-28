@@ -26,8 +26,9 @@ type Friend struct {
 	// Recent players only: I turned down their request, so the app never
 	// suggests adding them. Adding them by hand still works.
 	Declined bool `json:"declined,omitempty"`
-	// Friends shown offline: an invite can still reach their phone. Quiet
-	// hours are left out, as the list would then tell their time of day.
+	// Friends shown offline: an invite can still get to them, on their phone
+	// or in an app that is only in the background. Quiet hours are left out, as
+	// the list would then tell their time of day.
 	Reach  bool `json:"reach,omitempty"`
 	hidden bool // chose to appear offline
 	phone  bool // has a phone to push to and has not muted invites
@@ -80,14 +81,14 @@ func (a *App) friendList(me int64) (friendList, error) {
 		for i, f := range out.Friends {
 			ids[i] = f.ID
 		}
-		online, room := a.hub.Presence(ids)
+		online, room, away := a.hub.Presence(ids)
 		pushing := pushURL() != "off"
 		for i := range out.Friends {
 			f := &out.Friends[i]
 			if !f.hidden {
 				f.Online, f.Room = online[i], room[i]
 			}
-			f.Reach = !f.Online && f.phone && pushing
+			f.Reach = !f.Online && (f.phone && pushing || away[i] && !f.hidden)
 		}
 	}
 	// Recent players. Only a friend's presence is shown; blocked people are left out.
