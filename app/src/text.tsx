@@ -46,5 +46,7 @@ export type InputRef = ComponentRef<typeof RNTextInput>;
 
 export function TextInput({ style, ...rest }: ComponentProps<typeof RNTextInput>) {
   const flat = StyleSheet.flatten(style) ?? {};
-  return <RNTextInput {...rest} style={[style, { fontFamily: family(flat.fontWeight ?? '600'), fontWeight: 'normal' }]} />;
+  // letterSpacing is said outright because iOS reuses native fields: one that
+  // had the wide spacing of the email code would keep it on the next screen.
+  return <RNTextInput {...rest} style={[{ letterSpacing: 0 }, style, { fontFamily: family(flat.fontWeight ?? '600'), fontWeight: 'normal' }]} />;
 }

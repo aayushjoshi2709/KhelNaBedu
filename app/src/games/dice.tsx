@@ -1,16 +1,19 @@
 import { View } from 'react-native';
+import { Icon } from '../icons';
 import { Text } from '../text';
-import { C, SEAT } from '../theme';
+import { C, SEAT, SEAT_MARK } from '../theme';
 import { Btn, Tap } from '../ui';
-import type { GameProps } from './shared';
+import { SeatKey, type GameProps } from './shared';
 
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
-const PIPS = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+const FACES = ['dice-multiple-outline', 'dice-1', 'dice-2', 'dice-3', 'dice-4', 'dice-5', 'dice-6'] as const;
 
 function Dice({ value, canRoll, onRoll }: { value: number; canRoll: boolean; onRoll: () => void }) {
   return (
     <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', justifyContent: 'center', minHeight: 56 }}>
-      <Text style={{ fontSize: 48, color: C.text, lineHeight: 56 }}>{PIPS[value] || '🎲'}</Text>
+      <View accessible accessibilityLabel={value ? `Dice shows ${value}` : 'Dice not rolled yet'}>
+        <Icon name={FACES[value] ?? FACES[0]} size={52} color={C.text} />
+      </View>
       {canRoll && <Btn label="Roll dice" onPress={onRoll} />}
     </View>
   );
@@ -28,6 +31,8 @@ export function Snakes({ g, me, names, act, width }: GameProps) {
       const n = row * 10 + (row % 2 === 0 ? col + 1 : 10 - col);
       const to: number | undefined = g.jumps[n];
       const here = g.pos.map((p: number, i: number) => (p === n ? i : -1)).filter((i: number) => i >= 0);
+      // Three or four on one square are drawn smaller, so none spills into the next.
+      const d = Math.min(cell * 0.44, (cell - 2 + 4 * (here.length - 1)) / here.length);
       cells.push(
         <View
           key={n}
@@ -44,7 +49,9 @@ export function Snakes({ g, me, names, act, width }: GameProps) {
           )}
           <View style={{ position: 'absolute', bottom: 1, right: 1, flexDirection: 'row' }}>
             {here.map((i: number) => (
-              <View key={i} style={{ width: cell * 0.34, height: cell * 0.34, borderRadius: cell, backgroundColor: SEAT[i], borderWidth: 1, borderColor: '#fff', marginLeft: -4 }} />
+              <View key={i} style={[{ width: d, height: d, borderRadius: cell, backgroundColor: '#14162b', marginLeft: -4 }, center]}>
+                <Icon name={SEAT_MARK[i % SEAT_MARK.length]} size={d * 0.73} color={SEAT[i]} />
+              </View>
             ))}
           </View>
         </View>,
@@ -59,6 +66,7 @@ export function Snakes({ g, me, names, act, width }: GameProps) {
         {waiting.length ? `At the start: ${waiting.map((i: number) => (i === me ? 'you' : names[i])).join(', ')}` : ' '}
         {g.msg === 'ladder' ? '  ·  Up the ladder!' : g.msg === 'snake' ? '  ·  Bitten by a snake!' : g.msg === 'over' ? '  ·  Needs the exact number' : ''}
       </Text>
+      <SeatKey seats={g.pos.map((_: number, i: number) => i)} names={names} me={me} />
       <Dice value={g.dice} canRoll={mine} onRoll={() => act({})} />
     </View>
   );
@@ -106,7 +114,7 @@ function spot(seat: number, prog: number, token: number): RC {
   return FINISH[seat];
 }
 
-export function Ludo({ g, me, act, width }: GameProps) {
+export function Ludo({ g, me, names, act, width }: GameProps) {
   const size = Math.min(width, 520);
   const u = size / 15;
   const mine = !g.over && g.turn === me;
@@ -140,10 +148,13 @@ export function Ludo({ g, me, act, width }: GameProps) {
           style={{
             position: 'absolute', top: r * u + u * 0.1 - shift, left: c * u + u * 0.1 + shift,
             width: u * 0.8, height: u * 0.8, borderRadius: u, backgroundColor: SEAT[g.seats[p]],
-            borderWidth: movable ? 4 : 1.5, borderColor: '#14162b',
+            // Thinner on a small board, where 4 points left little of the colour.
+            borderWidth: movable ? Math.min(4, Math.max(2, u * 0.12)) : 1.5, borderColor: '#14162b',
+            alignItems: 'center', justifyContent: 'center',
             transform: [{ scale: movable ? 1.4 : 1 }], zIndex: movable ? 5 : 1,
-          }}
-        />,
+          }}>
+          <Icon name={SEAT_MARK[g.seats[p] % SEAT_MARK.length]} size={u * 0.38} color="#14162b" />
+        </Tap>,
       );
     }
   }
@@ -158,7 +169,7 @@ export function Ludo({ g, me, act, width }: GameProps) {
           </View>
         ))}
         <View style={[{ position: 'absolute', top: 6 * u, left: 6 * u, width: 3 * u, height: 3 * u, backgroundColor: '#f4f5fb' }, center]}>
-          <Text style={{ fontSize: u * 1.1 }}>🏠</Text>
+          <Icon name="home" size={u * 1.4} color="#14162b" />
         </View>
         {squares}
         {tokens}
@@ -166,6 +177,7 @@ export function Ludo({ g, me, act, width }: GameProps) {
       <Text style={{ color: mine && g.phase === 'move' ? C.accent : C.dim, textAlign: 'center', fontSize: 14 }}>
         {mine && g.phase === 'move' ? 'Tap a highlighted token to move it' : note ?? ' '}
       </Text>
+      <SeatKey seats={g.seats} names={names} me={me} />
       <Dice value={g.dice} canRoll={mine && g.phase === 'roll'} onRoll={() => act({ roll: true })} />
     </View>
   );

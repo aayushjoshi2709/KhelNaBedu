@@ -99,6 +99,18 @@ func Migrate(db *sql.DB) error {
 		ADD COLUMN IF NOT EXISTS freezes INTEGER NOT NULL DEFAULT 0`); err != nil {
 		return err
 	}
+	// What a player chose about being seen and being told: see settings.go.
+	// quiet_tz is the phone's clock while quiet hours are on, else empty.
+	if _, err := tx.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS hidden BOOLEAN NOT NULL DEFAULT FALSE,
+		ADD COLUMN IF NOT EXISTS mute_invites BOOLEAN NOT NULL DEFAULT FALSE,
+		ADD COLUMN IF NOT EXISTS mute_friends BOOLEAN NOT NULL DEFAULT FALSE,
+		ADD COLUMN IF NOT EXISTS quiet_tz INTEGER`); err != nil {
+		return err
+	}
+	// Getting-started steps already paid, one bit each: see starter.go.
+	if _, err := tx.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS starter INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS owned (
 		uid BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		item TEXT NOT NULL,
@@ -124,12 +136,61 @@ func Migrate(db *sql.DB) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS blocks_b ON blocks (b)`); err != nil {
 		return err
 	}
+	// pair_days: the games two people finished together on one day, see
+	// pairs.go. a is the smaller id; first_time marks the day they first played.
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS pair_days (
+		a BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		b BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		day DATE NOT NULL,
+		games INT NOT NULL DEFAULT 1,
+		friends BOOLEAN NOT NULL DEFAULT FALSE,
+		first_time BOOLEAN NOT NULL DEFAULT FALSE,
+		PRIMARY KEY (a, b, day),
+		CHECK (a < b))`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS pair_days_b ON pair_days (b)`); err != nil {
+		return err
+	}
+	// declines: a turned down a request from b, so b's later ones stay hidden.
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS declines (
+		a BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		b BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		created TIMESTAMPTZ NOT NULL DEFAULT now(),
+		PRIMARY KEY (a, b))`); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS reports (
 		id BIGSERIAL PRIMARY KEY,
 		by BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		about BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 		reason TEXT NOT NULL,
 		created TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
+		return err
+	}
+	// A report about a player goes with their account (a copy is set aside,
+	// see account.go). One they made about someone else stays, unsigned.
+	if _, err := tx.Exec(`ALTER TABLE reports ALTER COLUMN by DROP NOT NULL`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DO $$ BEGIN
+		IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'reports'::regclass
+			AND conname = 'reports_by_fkey' AND confdeltype <> 'n') THEN
+			ALTER TABLE reports DROP CONSTRAINT reports_by_fkey,
+				ADD CONSTRAINT reports_by_fkey FOREIGN KEY (by) REFERENCES users(id) ON DELETE SET NULL;
+		END IF;
+	END $$`); err != nil {
+		return err
+	}
+	// What is kept of a deleted account, and only until it is purged.
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS deleted_accounts (
+		uid BIGINT PRIMARY KEY,
+		username TEXT NOT NULL,
+		email TEXT,
+		providers TEXT NOT NULL DEFAULT '',
+		reports JSONB NOT NULL DEFAULT '[]',
+		joined TIMESTAMPTZ NOT NULL,
+		deleted TIMESTAMPTZ NOT NULL DEFAULT now())`); err != nil {
 		return err
 	}
 	return tx.Commit()

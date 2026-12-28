@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -86,9 +87,32 @@ func (a *App) block(w http.ResponseWriter, r *http.Request) {
 	}
 	a.db.Exec(`DELETE FROM friends WHERE (a = $1 AND b = $2) OR (a = $2 AND b = $1)`, c.UID, req.ID)
 	if reportReasons[req.Reason] {
-		a.db.Exec(`INSERT INTO reports (by, about, reason) SELECT $1, id, $3 FROM users WHERE id = $2`, c.UID, req.ID, req.Reason)
+		if err := a.report(c.UID, req.ID, req.Reason); err != nil {
+			log.Printf("report by %d about %d: %v", c.UID, req.ID, err)
+			fail(w, 500, "Could not send the report. Try again")
+			return
+		}
 	}
 	a.writeBlocks(w, c.UID)
+}
+
+// report files a report. If the account it is about has just been deleted, it
+// joins the record set aside for that account, so that deleting does not
+// outrun a report.
+func (a *App) report(by, about int64, reason string) error {
+	res, err := a.db.Exec(`INSERT INTO reports (by, about, reason) SELECT $1, id, $3 FROM users WHERE id = $2`, by, about, reason)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n > 0 {
+		return err
+	}
+	// Once each: the same report sent again adds nothing.
+	_, err = a.db.Exec(`UPDATE deleted_accounts
+		SET reports = reports || jsonb_build_object('by', $1::bigint, 'reason', $3::text, 'at', now())
+		WHERE uid = $2 AND NOT reports @> jsonb_build_array(jsonb_build_object('by', $1::bigint, 'reason', $3::text))`,
+		by, about, reason)
+	return err
 }
 
 func (a *App) unblock(w http.ResponseWriter, r *http.Request) {

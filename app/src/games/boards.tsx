@@ -65,7 +65,14 @@ export function Reversi({ g, me, names, act, width }: GameProps) {
   const mine = !g.over && g.turn === me;
   return (
     <View style={{ gap: 12 }}>
-      <Scores scores={g.score} names={names.map((n, i) => `${i === 0 ? '⚫' : '⚪'} ${n}`)} me={-1} />
+      <Scores
+        scores={g.score}
+        names={names}
+        me={-1}
+        marks={['#15161c', '#f4f4f4'].map((c, i) => (
+          <View key={c} accessibilityLabel={i ? 'White' : 'Black'} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: c, borderWidth: 1, borderColor: C.dim }} />
+        ))}
+      />
       <View style={{ width: size, height: size, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>
         {g.board.map((v: number, i: number) => {
           const ok = mine && g.valid.includes(i);

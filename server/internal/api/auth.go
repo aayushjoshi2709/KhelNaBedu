@@ -39,12 +39,15 @@ func (a *App) verify(tok string) (claims, bool) {
 	return c, true
 }
 
+// auth is the caller of a request: a good token for an account that is still
+// there.
 func (a *App) auth(r *http.Request) (claims, bool) {
 	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if tok == "" {
 		tok = r.URL.Query().Get("token")
 	}
-	return a.verify(tok)
+	c, ok := a.verify(tok)
+	return c, ok && a.exists(c.UID)
 }
 
 // ---- accounts ----

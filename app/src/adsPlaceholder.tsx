@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Modal, Pressable, StyleSheet, View } from 'react-native';
 import { Text } from './text';
 import { C } from './theme';
+import { holdPopups } from './ui';
 
 // Stand-ins shown where Google ads cannot run: the web build and Expo Go.
 // They are labelled as placeholders and earn nothing; they exist so the ad
@@ -11,13 +12,21 @@ let open: ((done: () => void, long: boolean) => void) | null = null;
 
 export const LONG_AD_SECONDS = 30;
 
-export function requestPlaceholderInterstitial(): Promise<void> {
-  return new Promise((done) => (open ? open(done, false) : done()));
+export function requestPlaceholderInterstitial(onShow?: () => void): Promise<void> {
+  return new Promise((done) => {
+    if (!open) return done();
+    onShow?.();
+    open(done, false);
+  });
 }
 
 // The long ad: covers the whole screen and can be skipped after 30 seconds.
-export function requestPlaceholderLongAd(): Promise<void> {
-  return new Promise((done) => (open ? open(done, true) : done()));
+export function requestPlaceholderLongAd(onShow?: () => void): Promise<void> {
+  return new Promise((done) => {
+    if (!open) return done();
+    onShow?.();
+    open(done, true);
+  });
 }
 
 export function PlaceholderBanner({ onRemoveAds }: { onRemoveAds: () => void }) {
@@ -45,6 +54,10 @@ export function PlaceholderInterstitialHost({ onRemoveAds }: { onRemoveAds: () =
       open = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (done) return holdPopups();
+  }, [done]);
 
   useEffect(() => {
     if (!done || left <= 0) return;
@@ -96,7 +109,7 @@ const s = StyleSheet.create({
     paddingVertical: 1, borderRadius: 3, overflow: 'hidden', alignSelf: 'center',
   },
   bannerText: { color: C.dim, fontSize: 14, flex: 1 },
-  link: { color: C.accent, fontSize: 14, fontWeight: '700' },
+  link: { color: C.violet, fontSize: 14, fontWeight: '700' },
   backdrop: { flex: 1, backgroundColor: 'rgba(5,7,20,0.92)', alignItems: 'center', justifyContent: 'center', padding: 24 },
   full: { backgroundColor: C.bg, padding: 0 },
   fullSheet: { flex: 1, maxWidth: 480, borderRadius: 0, backgroundColor: C.bg, justifyContent: 'center' },

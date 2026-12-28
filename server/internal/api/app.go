@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"gameroom/server/internal/games"
 	"gameroom/server/internal/realtime"
+	"log"
 	"net/http"
 	"os"
 	"time"
@@ -39,6 +41,10 @@ type User struct {
 	Today   bool `json:"today"`   // already played today
 	Gain    int  `json:"gain"`    // XP from the last finished game
 	Bonus   int  `json:"bonus"`   // the lucky part of that
+	// Games counts every game recorded for the player, practice included.
+	// It moves exactly when a game is paid, which is how the app knows that
+	// Gain belongs to the game that just ended. Only /api/me fills it.
+	Games int `json:"games"`
 	// Coins are earned with XP and spent in the shop: see shop.go.
 	Coins   int    `json:"coins"`
 	Frame   string `json:"frame"`   // the avatar frame being worn, "" for none
@@ -77,6 +83,9 @@ func New(db *sql.DB, rdb *redis.Client, secret []byte) *App {
 	a.hub.Notify = a.notify
 	a.hub.Blocked = a.blockedWith
 	a.hub.Frame = a.frameOf
+	a.hub.Exists = a.exists
+	a.hub.Hidden = a.appearsOffline
+	a.hub.Opened = a.inviteOpened
 	return a
 }
 
@@ -112,6 +121,10 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/verify/resend", a.resendCode)
 	mux.HandleFunc("POST /api/push/register", a.pushRegister)
 	mux.HandleFunc("POST /api/push/unregister", a.pushUnregister)
+	mux.HandleFunc("GET /api/account/delete", a.authed(a.deletionAsk))
+	mux.HandleFunc("POST /api/account/delete", a.authed(a.deleteAccount))
+	mux.HandleFunc("GET /api/settings", a.authed(a.getSettings))
+	mux.HandleFunc("POST /api/settings", a.authed(a.setSettings))
 	mux.HandleFunc("GET /api/shop", a.authed(a.shop))
 	mux.HandleFunc("POST /api/shop/buy", a.authed(a.shopBuy))
 	mux.HandleFunc("POST /api/shop/wear", a.authed(a.shopWear))
@@ -143,7 +156,7 @@ func (a *App) config(w http.ResponseWriter, r *http.Request) {
 	if u := os.Getenv("TURN_URL"); u != "" {
 		ice = append(ice, map[string]any{"urls": u, "username": os.Getenv("TURN_USER"), "credential": os.Getenv("TURN_PASS")})
 	}
-	writeJSON(w, 200, map[string]any{"iceServers": ice, "signIn": append([]string{}, oauthProviders()...)})
+	writeJSON(w, 200, map[string]any{"iceServers": ice, "signIn": append([]string{}, oauthProviders()...), "keepDays": keepDays()})
 }
 
 func cors(next http.Handler) http.Handler {
@@ -177,9 +190,15 @@ func (a *App) me(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "Please log in again")
 		return
 	}
+	// The app forgets its login on 401: a fault on our side must not read as one.
 	u, err := a.user(c.UID)
-	if err != nil {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		fail(w, 401, "Please log in again")
+		return
+	case err != nil:
+		log.Printf("me %d: %v", c.UID, err)
+		fail(w, 503, "Could not load your account")
 		return
 	}
 	writeJSON(w, 200, u)
@@ -189,8 +208,12 @@ func (a *App) user(id int64) (User, error) {
 	var u User
 	var last string
 	var streak int
-	err := a.db.QueryRow(`SELECT id, username, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE id = $1`, id).
-		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame, &u.Freezes)
+	// One statement, so the count of games and what the last one earned are
+	// always from the same moment: the app takes a higher count to mean that
+	// the gain it came with belongs to the game that just ended.
+	err := a.db.QueryRow(`SELECT id, username, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+`,
+		(SELECT COALESCE(SUM(games), 0) FROM daily WHERE uid = users.id) FROM users WHERE id = $1`, id).
+		Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame, &u.Freezes, &u.Games)
 	u.progress(streak, last)
 	return u, err
 }
@@ -227,7 +250,8 @@ func (a *App) purchase(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) leaderboard(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.db.Query(`SELECT id, username, wins, played, ad_free FROM users
+	// Public: nothing here about who has paid.
+	rows, err := a.db.Query(`SELECT id, username, wins, played FROM users
 		WHERE played > 0 ORDER BY wins DESC, played ASC LIMIT 20`)
 	if err != nil {
 		fail(w, 500, "Could not load leaderboard")
@@ -237,7 +261,7 @@ func (a *App) leaderboard(w http.ResponseWriter, r *http.Request) {
 	out := []User{}
 	for rows.Next() {
 		var u User
-		if rows.Scan(&u.ID, &u.Name, &u.Wins, &u.Played, &u.AdFree) == nil {
+		if rows.Scan(&u.ID, &u.Name, &u.Wins, &u.Played) == nil {
 			out = append(out, u)
 		}
 	}

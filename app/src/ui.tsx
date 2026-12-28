@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { createContext, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from './text';
 import { Icon, type IconName } from './icons';
-import { C, FRAMES, MAX_W } from './theme';
+import { ART, C, FRAMES, MAX_W } from './theme';
 import { useLayout } from './layout';
 
 // A short tick on Android when something is pressed. iOS has no short
@@ -35,9 +35,10 @@ type BtnProps = {
   small?: boolean;
   big?: boolean;
   style?: StyleProp<ViewStyle>;
+  icon?: IconName; // drawn in place of the label, which is then only read out
 };
 
-export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, big, style }: BtnProps) {
+export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, big, style, icon }: BtnProps) {
   const off = disabled || busy;
   return (
     <Pressable
@@ -61,6 +62,8 @@ export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, b
       ]}>
       {busy ? (
         <ActivityIndicator color={kind === 'primary' ? C.onAccent : C.text} />
+      ) : icon ? (
+        <Icon name={icon} size={20} color={kind === 'primary' ? C.onAccent : C.text} />
       ) : (
         <Text
           numberOfLines={1}
@@ -145,21 +148,133 @@ export function ConnBar({ online }: { online: boolean }) {
   );
 }
 
+// iOS shows one pop-up at a time: a second one asked for while another is in
+// front is dropped for good, with no error. So pop-ups (and full-screen ads)
+// count themselves here, and one that arrives by itself, such as a friend's
+// invite, waits its turn.
+let popups = 0;
+const popupWatchers = new Set<() => void>();
+export function holdPopups() {
+  popups++;
+  popupWatchers.forEach((w) => w());
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    popups--;
+    popupWatchers.forEach((w) => w());
+  };
+}
+
+// True from the moment a waiting pop-up may show until it is closed. After
+// another one closes it allows a moment for that one to finish going away.
+function useTurn(waiting: boolean) {
+  const [turn, setTurn] = useState(false);
+  useEffect(() => {
+    if (!waiting) return setTurn(false);
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const look = (wait: number) => {
+      clearTimeout(t);
+      if (popups > 0) return;
+      if (wait) t = setTimeout(() => setTurn(true), wait);
+      else setTurn(true);
+    };
+    const changed = () => look(450);
+    popupWatchers.add(changed);
+    look(0);
+    return () => {
+      popupWatchers.delete(changed);
+      clearTimeout(t);
+    };
+  }, [waiting]);
+  return waiting && turn;
+}
+
 // Bottom sheet. Tapping outside closes it.
 // A pop-up that fits the screen it is on: a sheet that slides up from the
 // bottom on a phone, a centred dialog with a close button on anything wider.
-export function Sheet({ visible, onClose, children, tall }: { visible: boolean; onClose: () => void; children: ReactNode; tall?: boolean }) {
-  const { mid } = useLayout();
+// For a field near the end of a sheet: while it is typed in, the sheet keeps
+// its end in view, so the keyboard does not cover the field and the button
+// under it.
+export const SheetKeepEnd = createContext<(on: boolean) => void>(() => {});
+
+export function Sheet({
+  visible: wanted,
+  onClose,
+  children,
+  tall,
+  footer,
+  waitsTurn,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  children: ReactNode;
+  tall?: boolean;
+  footer?: ReactNode; // buttons that stay in view under the scrolling part
+  waitsTurn?: boolean; // opens by itself: show only when no other pop-up is in front
+}) {
+  const { mid, height } = useLayout();
+  const short = height < 500; // a phone held sideways: a dialog takes all it can
+  const turn = useTurn(!!waitsTurn && wanted);
+  const visible = waitsTurn ? turn : wanted;
+  useEffect(() => {
+    if (visible && !waitsTurn) return holdPopups();
+  }, [visible, waitsTurn]);
+  // A pop-up taller than the screen scrolls, so nothing in it is ever out of
+  // reach on a small phone. Tall pop-ups lay out their own lists and are left
+  // alone.
+  // box is the height of the scrolling part and inner of what it holds. As a
+  // dialog, a body that really scrolls starts below the close button, so that
+  // rows never pass under it; one that fits keeps the tighter top.
+  const [box, setBox] = useState(0);
+  const [inner, setInner] = useState(0);
+  const scrolls = inner > box + 1;
+  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
+  const following = useRef(false);
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const showEnd = () => {
+    if (!following.current) return;
+    // We are told of a new height before the keyboard has finished moving the
+    // view to it: scroll once it has.
+    clearTimeout(later.current);
+    later.current = setTimeout(() => scroller.current?.scrollToEnd({ animated: true }), 350);
+  };
+  const [keepEnd] = useState(() => (on: boolean) => {
+    following.current = on;
+    showEnd();
+  });
+  const body = tall ? (
+    children
+  ) : (
+    <ScrollView
+      ref={scroller}
+      style={[s.sheetScroll, mid && scrolls && s.dialogScrolls]}
+      contentContainerStyle={s.sheetBody}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      bounces={false}
+      onLayout={(e) => {
+        setBox(e.nativeEvent.layout.height); // the keyboard came or went
+        showEnd();
+      }}
+      onContentSizeChange={(_, h) => {
+        setInner(h); // an error line pushed the button down
+        showEnd();
+      }}>
+      <SheetKeepEnd.Provider value={keepEnd}>{children}</SheetKeepEnd.Provider>
+    </ScrollView>
+  );
   if (mid) {
     return (
       <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-        <KeyboardAvoidingView style={s.dialogWrap} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={[s.dialogWrap, short && { padding: 8 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <Pressable style={[StyleSheet.absoluteFill, s.backdrop]} onPress={onClose} accessibilityLabel="Close" />
-          <View style={[s.dialog, tall && { height: '70%' }]}>
+          <View style={[s.dialog, tall && { height: '70%' }, short && { maxHeight: '100%' }]}>
             <Pressable onPress={onClose} hitSlop={8} style={s.dialogClose} accessibilityRole="button" accessibilityLabel="Close">
               <Icon name="close" size={20} color={C.dim} />
             </Pressable>
-            {children}
+            {body}
+            {footer}
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -171,11 +286,80 @@ export function Sheet({ visible, onClose, children, tall }: { visible: boolean; 
         <Pressable style={s.backdrop} onPress={onClose} accessibilityLabel="Close" />
         <View style={[s.sheet, tall && { height: '62%' }]}>
           <View style={s.grab} />
-          {children}
+          {body}
+          {footer}
         </View>
       </KeyboardAvoidingView>
     </Modal>
   );
+}
+
+// Block a player, with the option to report them: the same question wherever
+// it is asked (the table, a request, a friend, someone played with).
+export function BlockAsk({ name, note, onBlock, onCancel }: { name: string; note: string; onBlock: (reason: string) => void; onCancel: () => void }) {
+  const [reason, setReason] = useState('');
+  return (
+    <>
+      <Text style={ui.h1}>Block {name}?</Text>
+      <Text style={ui.dim}>{note}</Text>
+      <Text style={ui.caption}>Report them too? (optional)</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {[
+          ['rude', 'Rude or abusive'],
+          ['inappropriate', 'Inappropriate'],
+          ['spam', 'Spam'],
+        ].map(([id, label]) => (
+          <Tap
+            key={id}
+            onPress={() => setReason(reason === id ? '' : id)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: reason === id }}
+            style={[ui.pill, { backgroundColor: reason === id ? C.accent : C.cardHi, paddingVertical: 8, paddingHorizontal: 16 }]}>
+            <Text style={[ui.pillText, { color: reason === id ? C.onAccent : C.dim }]}>{label}</Text>
+          </Tap>
+        ))}
+      </View>
+      <Btn big kind="danger" label={reason ? 'Block and report' : 'Block'} onPress={() => onBlock(reason)} />
+      <Btn kind="text" label="Cancel" onPress={onCancel} />
+    </>
+  );
+}
+
+// A choice that is on or off. The whole row is the switch.
+export function ToggleRow({ title, note, on, disabled, onPress }: { title: string; note: string; on: boolean; disabled?: boolean; onPress: () => void }) {
+  // On the web a switch is worked with Space too, which react-native-web only
+  // does for buttons.
+  const space: Pick<PressableProps, 'onKeyDown'> = Platform.OS !== 'web' ? {} : {
+    onKeyDown: (e) => {
+      if (e.nativeEvent.key !== ' ' || disabled) return;
+      e.preventDefault(); // or the pop-up scrolls instead
+      if (!e.nativeEvent.repeat) onPress();
+    },
+  };
+  return (
+    <Tap
+      {...space}
+      role="switch"
+      aria-checked={on}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [s.toggle, pressed && { backgroundColor: C.hi }, disabled && { opacity: 0.5 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={ui.h2}>{title}</Text>
+        <Text style={ui.dim}>{note}</Text>
+      </View>
+      <View style={[s.track, on && s.trackOn]}>
+        <View style={s.knob} />
+      </View>
+    </Tap>
+  );
+}
+
+// The "Close" under a pop-up's buttons. The sheet form needs it; the dialog
+// form has its own close button, and a second one only takes up room.
+export function SheetClose({ onPress }: { onPress: () => void }) {
+  const { mid } = useLayout();
+  return mid ? null : <Btn kind="text" label="Close" onPress={onPress} />;
 }
 
 export const ui = StyleSheet.create({
@@ -217,6 +401,13 @@ const s = StyleSheet.create({
     paddingTop: 12, gap: 12, width: '100%', maxWidth: MAX_W, alignSelf: 'center', borderTopWidth: 1, borderColor: C.line,
     marginTop: -24, maxHeight: '92%',
   },
+  toggle: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: C.line },
+  track: { width: 46, height: 28, borderRadius: 14, padding: 3, borderWidth: 1, borderColor: C.lineHi, backgroundColor: C.cardHi, alignItems: 'flex-start' },
+  trackOn: { backgroundColor: ART[0], borderColor: ART[0], alignItems: 'flex-end' },
+  knob: { width: 20, height: 20, borderRadius: 10, backgroundColor: C.text },
+  sheetScroll: { flexGrow: 0, flexShrink: 1 },
+  sheetBody: { gap: 12 },
+  dialogScrolls: { marginTop: 28 }, // clears the close button (12 + 36 from the top; the dialog pads 28)
   dialogWrap: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
   dialog: {
     backgroundColor: C.card, borderRadius: 24, padding: 24, paddingTop: 28, gap: 12, width: '100%', maxWidth: 520,

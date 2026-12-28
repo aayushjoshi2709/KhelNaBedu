@@ -9,6 +9,7 @@ import { InterstitialHost } from './src/ads';
 import { api } from './src/api';
 import { Paywall } from './src/Paywall';
 import { Auth } from './src/screens/Auth';
+import { DeletePage } from './src/screens/DeleteAccount';
 import { Verify } from './src/screens/Verify';
 import { Lobby } from './src/screens/Lobby';
 import { Room } from './src/screens/Room';
@@ -17,6 +18,18 @@ import { Icon } from './src/icons';
 import { C, colorOf } from './src/theme';
 import { Avatar, Btn, Sheet, ui } from './src/ui';
 import type { ChatMsg, GameInfo, IceServer, Room as RoomT, User } from './src/types';
+
+// The whole app is dark. Tell the browser so, or the parts it draws itself
+// (scrollbars, the strip shown when a page is pulled past its end) stay white.
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  document.documentElement.style.colorScheme = 'dark';
+  document.documentElement.style.backgroundColor = C.bg;
+}
+
+// The web app also serves the page a store listing links to for deleting an
+// account. It opens no table connection and keeps no new login.
+const DELETE_PAGE =
+  Platform.OS === 'web' && typeof window !== 'undefined' && window.location.pathname.replace(/\/+$/, '') === '/delete-account';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -31,9 +44,13 @@ export default function App() {
   const [ice, setIce] = useState<IceServer[]>([]);
   const [toast, setToast] = useState('');
   const [invite, setInvite] = useState<{ from: number; name: string; room: string; game?: string } | null>(null);
+  // Blocking someone drops an invite of theirs that has not been answered.
+  const dropInvite = (from: number) => setInvite((i) => (i?.from === from ? null : i));
   const [paywall, setPaywall] = useState(false);
   const [elsewhere, setElsewhere] = useState(false); // this account was opened on another device
   const [attempt, setAttempt] = useState(0);
+  const [unreached, setUnreached] = useState(false);
+  const [tries, setTries] = useState(0);
   const verified = !!user && user.verified !== false;
   const seated = useRef(false);
   const rtcHandler = useRef<((from: number, data: any) => void) | null>(null);
@@ -48,24 +65,31 @@ export default function App() {
   // Restore the saved login.
   useEffect(() => {
     (async () => {
+      setUnreached(false);
+      setBooting(true);
       try {
         const saved = await AsyncStorage.getItem('token');
         if (saved) {
           setUser(await api<User>('/api/me', undefined, saved));
           setToken(saved);
         }
-      } catch {
-        await AsyncStorage.removeItem('token');
+      } catch (e: any) {
+        // Throw away a login the server refuses (and this phone's push
+        // registration with it), not one it merely could not be asked about.
+        if (e?.status === 401) {
+          await disablePush(null);
+          await AsyncStorage.removeItem('token');
+        } else setUnreached(true);
       }
       setBooting(false);
     })();
     api<GameInfo[]>('/api/games').then(setGames).catch(() => notify('Cannot reach the server'));
     api<{ iceServers: IceServer[] }>('/api/config').then((c) => setIce(c.iceServers)).catch(() => {});
-  }, []);
+  }, [tries]);
 
   // One socket for as long as we are logged in.
   useEffect(() => {
-    if (!token || !verified) return;
+    if (!token || !verified || DELETE_PAGE) return;
     const c = new Conn(
       token,
       (m) => {
@@ -80,8 +104,13 @@ export default function App() {
             break;
           case 'chat':
             setChat((prev) =>
-              prev.some((x) => x.ts === m.m.ts && x.from === m.m.from && x.text === m.m.text) ? prev : [...prev, m.m].slice(-100),
+              // 50 is the server's chatHistory. A screen holds no line the table
+              // has dropped, so what a deleted account said is gone here too.
+              prev.some((x) => x.ts === m.m.ts && x.from === m.m.from && x.text === m.m.text) ? prev : [...prev, m.m].slice(-50),
             );
+            break;
+          case 'history': // the table's messages again, without ones now removed
+            if (seated.current) setChat(m.chat ?? []);
             break;
           case 'left':
             seated.current = false;
@@ -92,10 +121,17 @@ export default function App() {
             setInvite({ from: m.from, name: m.name, room: m.room, game: m.game });
             break;
           case 'kicked':
+            setInvite(null);
             setElsewhere(true);
             break;
+          case 'deleted':
+            accountGone.current(token);
+            break;
           case 'invited':
-            notify('Invite sent');
+            notify(m.push ? 'Invite sent. Stay here; they may not see it soon.' : 'Invite sent');
+            break;
+          case 'missed': // invited while away, and the table is gone
+            notify(`${m.name} invited you, but has left that table`);
             break;
           case 'error':
             notify(m.msg);
@@ -110,32 +146,83 @@ export default function App() {
     setConn(c);
     return () => {
       c.close();
+      setOnline(false); // said here, at once: a closed connection reports nothing more
       seated.current = false;
       setConn(null);
       setRoom(null);
       setChat([]);
+      setInvite(null); // one still waiting its turn belongs to this login
     };
   }, [token, verified, attempt]);
 
+  // An invite to the table this player has since sat down at is done with.
+  useEffect(() => {
+    if (room && invite?.room === room.id) setInvite(null);
+  }, [room?.id, invite?.room]);
+
   const onAuth = async (t: string, u: User) => {
-    await AsyncStorage.setItem('token', t);
+    // The deletion page keeps no login: it may be a borrowed computer.
+    if (!DELETE_PAGE) await AsyncStorage.setItem('token', t);
     setUser(u);
     setToken(t);
   };
 
   const logout = async () => {
     await disablePush(token);
-    await AsyncStorage.removeItem('token');
+    // Only the login that is ending is forgotten: another tab may have saved a different one.
+    if (token && (await AsyncStorage.getItem('token')) === token) await AsyncStorage.removeItem('token');
+    setElsewhere(false);
     setToken(null);
     setUser(null);
   };
+
+  // The account was deleted, from here or from somewhere else. Held in a ref
+  // because the table connection calls it long after it was set up.
+  const accountGone = useRef((_ended: string | null) => {});
+  accountGone.current = (ended: string | null) => {
+    if (ended !== token) return; // a late word about a login already left
+    if (user) AsyncStorage.removeItem(`welcomed:${user.id}`).catch(() => {});
+    logout();
+    notify('Your account has been deleted');
+  };
+
+  // A login can end while the app is open: it expires, or the account is
+  // deleted elsewhere. The table connection is then refused without saying
+  // why, so while it is down, ask.
+  useEffect(() => {
+    // An unconfirmed account has no table connection at all: keep asking.
+    if (!token || DELETE_PAGE || (verified && (!conn || online))) return;
+    let live = true;
+    const t = setInterval(() => {
+      api('/api/me', undefined, token).catch((e) => {
+        if (!live || e.status !== 401) return;
+        logout();
+        notify('Please log in again');
+      });
+    }, 5000);
+    return () => {
+      live = false;
+      clearInterval(t);
+    };
+  }, [conn, online, token, verified]);
+
+  useEffect(() => {
+    if (DELETE_PAGE) document.title = 'Delete your account · KhelNaBedu';
+  }, []);
 
   const refreshUser = useCallback(() => {
     if (token) api<User>('/api/me', undefined, token).then(setUser).catch(() => {});
   }, [token]);
 
   let screen;
-  if (elsewhere && user) {
+  if (DELETE_PAGE) {
+    screen =
+      booting || !fontsReady ? (
+        <ActivityIndicator color={C.accent} style={{ flex: 1 }} />
+      ) : (
+        <DeletePage user={user} token={token} onAuth={onAuth} onDeleted={logout} onSignOut={() => { setToken(null); setUser(null); }} />
+      );
+  } else if (elsewhere && user) {
     screen = (
       <View style={s.elsewhere}>
         <Icon name="cellphone-link" size={56} color={C.dim} />
@@ -155,8 +242,16 @@ export default function App() {
     );
   } else if (booting || !fontsReady) {
     screen = <ActivityIndicator color={C.accent} style={{ flex: 1 }} />;
+  } else if (unreached && !token) {
+    screen = (
+      <View style={s.elsewhere}>
+        <Icon name="wifi-off" size={56} color={C.dim} />
+        <Text style={[ui.h1, { textAlign: 'center' }]}>Cannot reach the server</Text>
+        <Btn big label="Try again" style={{ alignSelf: 'stretch' }} onPress={() => setTries((n) => n + 1)} />
+      </View>
+    );
   } else if (user && token && !verified) {
-    screen = <Verify user={user} token={token} onDone={setUser} onLogout={logout} />;
+    screen = <Verify user={user} token={token} onDone={setUser} onLogout={logout} onDeleted={() => accountGone.current(token)} />;
   } else if (!user || !token || !conn) {
     screen = <Auth onAuth={onAuth} />;
   } else if (room) {
@@ -173,6 +268,7 @@ export default function App() {
         ice={ice}
         rtcHandler={rtcHandler}
         onRemoveAds={() => setPaywall(true)}
+        onBlocked={dropInvite}
         notify={notify}
         refreshUser={refreshUser}
       />
@@ -187,7 +283,9 @@ export default function App() {
         online={online}
         games={games}
         onLogout={logout}
+        onDeleted={() => accountGone.current(token)}
         onRemoveAds={() => setPaywall(true)}
+        onBlocked={dropInvite}
         refreshUser={refreshUser}
       />
     );
@@ -197,7 +295,7 @@ export default function App() {
     <View style={s.root}>
       <StatusBar style="light" />
       {screen}
-      <Sheet visible={!!invite} onClose={() => setInvite(null)}>
+      <Sheet waitsTurn visible={!!invite} onClose={() => setInvite(null)}>
         {invite && (
           <>
             <View style={{ alignItems: 'center', gap: 8 }}>
@@ -226,7 +324,7 @@ export default function App() {
           <Text style={s.toastText}>{toast}</Text>
         </View>
       )}
-      {user && token && (
+      {user && token && !DELETE_PAGE && (
         <>
           <Paywall visible={paywall} token={token} onClose={() => setPaywall(false)} onBought={setUser} />
           {!user.adFree && <InterstitialHost onRemoveAds={() => setPaywall(true)} />}

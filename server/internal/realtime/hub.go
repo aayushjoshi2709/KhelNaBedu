@@ -9,6 +9,8 @@ import (
 	"gameroom/server/internal/games"
 	"log"
 	mrand "math/rand"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,7 +26,8 @@ import (
 //	gr:room:<id>   the RoomState blob, saved with optimistic locking
 //	gr:rooms       set of room ids, for the lobby
 //	gr:ch:<id>     pub/sub channel carrying messages for that room's members
-//	gr:ctl         pub/sub channel for cross-instance control (duplicate logins)
+//	gr:ctl         pub/sub channel for cross-instance control (duplicate logins,
+//	               invites, deleted accounts)
 //	gr:inst:<id>   heartbeat of a live instance
 //
 // So instances are interchangeable: players at one table can be connected to
@@ -83,6 +86,9 @@ type Hub struct {
 	Notify   func(to, from int64, kind, title, body string, data map[string]any) bool
 	Blocked  func(uid int64, others []int64) bool
 	Frame    func(uid int64) string // the avatar frame a player wears; nil in tests
+	Exists   func(uid int64) bool   // whether the account is still there; nil in tests
+	Hidden   func(uid int64) bool   // whether they chose to appear offline; nil in tests
+	Opened   func(to, from int64)   // they opened the app to a kept invite; nil in tests
 	ps       *redis.PubSub
 	draining atomic.Bool
 	conns    sync.WaitGroup
@@ -121,9 +127,19 @@ func (h *Hub) listen() {
 				Kick   int64           `json:"kick"`
 				Inst   string          `json:"inst"`
 				Invite int64           `json:"invite"`
+				Gone   int64           `json:"gone"`
 				Body   json.RawMessage `json:"body"`
 			}
 			if json.Unmarshal([]byte(msg.Payload), &ctl) != nil {
+				continue
+			}
+			if ctl.Gone != 0 { // an account was deleted: end it, wherever it is
+				h.mu.Lock()
+				c := h.clients[ctl.Gone]
+				h.mu.Unlock()
+				if c != nil {
+					c.gone()
+				}
 				continue
 			}
 			if ctl.Invite != 0 { // a friend's invite, for whichever instance holds them
@@ -250,8 +266,7 @@ func (h *Hub) update(id string, fn func(r *RoomState) error) (*RoomState, error)
 			if err := fn(r); err != nil {
 				return err
 			}
-			r.auto(time.Now())
-			r.bots(time.Now())
+			r.step(time.Now())
 			if !r.changed {
 				return nil
 			}
@@ -272,7 +287,7 @@ func (h *Hub) update(id string, fn func(r *RoomState) error) (*RoomState, error)
 				return err
 			}
 			_, err = tx.TxPipelined(ctx, func(p redis.Pipeliner) error {
-				p.Set(ctx, key, blob, roomTTL)
+				p.Set(ctx, key, blob, r.ttl(time.Now()))
 				return nil
 			})
 			return err
@@ -341,6 +356,10 @@ func (h *Hub) create(name, game string, host int64, auto, solo bool) (string, er
 		name = games.ByID(game).Name
 	}
 	name = strings.TrimSpace(name)
+	var by int64 // set for a name someone typed
+	if !auto && name != "" {
+		by = host
+	}
 	if name == "" {
 		name = "Game table"
 	}
@@ -354,19 +373,19 @@ func (h *Hub) create(name, game string, host int64, auto, solo bool) (string, er
 			b[i] = codeChars[mrand.Intn(len(codeChars))]
 		}
 		id := string(b)
-		r := &RoomState{ID: id, Name: name, Host: host, GameID: game, Members: []*Member{}, Chat: []ChatMsg{}, Auto: auto, Solo: solo, Open: auto && !solo}
+		r := &RoomState{ID: id, Name: name, Host: host, GameID: game, Members: []*Member{}, Chat: []ChatMsg{}, Auto: auto, Solo: solo, Open: auto && !solo, By: by}
 		blob, _ := r.encode()
 		ok, err := h.rdb.SetNX(ctx, keyRoom(id), blob, roomTTL).Result()
 		if err != nil {
 			return "", err
 		}
 		if ok {
-			if solo {
+			// Only online tables are listed for strangers. A friend's table is
+			// private: it is reached by its code or an invite.
+			if solo || !auto {
 				return id, nil
 			}
-			if auto {
-				h.rdb.SAdd(ctx, keyPool(game), id)
-			}
+			h.rdb.SAdd(ctx, keyPool(game), id)
 			return id, h.rdb.SAdd(ctx, keyRooms, id).Err()
 		}
 	}
@@ -401,10 +420,22 @@ func (h *Hub) List() []RoomInfo {
 			Members []Member
 			GameID  string
 			Auto    bool
+			Idle    bool
+			StartAt int64
 			Game    *struct{ Over bool }
 		}
 		if json.Unmarshal([]byte(s), &r) != nil || len(r.Members) == 0 {
 			continue
+		}
+		if !r.Auto {
+			h.rdb.SRem(ctx, keyRooms, ids[i]) // a private table listed by an older server
+			continue
+		}
+		if r.Idle && r.StartAt == 0 && r.Game != nil && r.Game.Over {
+			continue // resting: nobody may be there
+		}
+		if !slices.ContainsFunc(r.Members, func(m Member) bool { return !m.Bot && m.Away == 0 }) {
+			continue // everyone has left
 		}
 		out = append(out, RoomInfo{r.ID, r.Name, len(r.Members), maxMembers, r.GameID, r.Game != nil && !r.Game.Over, r.Auto})
 	}
@@ -436,6 +467,9 @@ func (h *Hub) loop() {
 		}
 		if n%25 == 0 {
 			h.upkeep()
+		}
+		if n%150 == 0 { // every 30 s, and off this loop, which drives the game clocks
+			go h.Reap()
 		}
 	}
 }
@@ -484,7 +518,7 @@ func (h *Hub) upkeep() {
 	}
 	pipe := h.rdb.Pipeline()
 	for _, id := range ids {
-		pipe.Expire(ctx, keyRoom(id), roomTTL)
+		pipe.ExpireGT(ctx, keyRoom(id), roomTTL) // never shortens a held table's time
 	}
 	checks := map[string]*redis.IntCmd{}
 	for in := range insts {
@@ -554,6 +588,9 @@ type Client struct {
 	send chan []byte
 	hub  *Hub
 	room string // only touched by this client's read loop
+	// deleted is set once the account is deleted: nothing more is taken from
+	// this connection, and its seat is not held.
+	deleted atomic.Bool
 }
 
 // register adds a connection; an older connection of the same user, here or
@@ -587,6 +624,68 @@ func (h *Hub) unregister(c *Client) {
 // stops instead of reconnecting, then closes it.
 func (c *Client) kicked() {
 	c.send1(map[string]any{"t": "kicked"})
+	time.AfterFunc(300*time.Millisecond, func() { c.conn.Close() })
+}
+
+// Gone ends a deleted account's connection, on whichever instance holds it,
+// frees its seat and drops the invites waiting for it.
+func (h *Hub) Gone(uid int64) {
+	h.rdb.Del(context.Background(), keyPending(uid))
+	b, _ := json.Marshal(map[string]any{"gone": uid})
+	if err := h.rdb.Publish(context.Background(), chanCtl, b).Err(); err != nil {
+		log.Printf("tell instances account %d is gone: %v", uid, err)
+	}
+	h.forget(uid)
+}
+
+// forget clears a deleted account off every table and out of every invite
+// waiting for someone. Private tables are in no index, so the keys are walked:
+// accounts are deleted rarely enough for that.
+func (h *Hub) forget(uid int64) {
+	ctx := context.Background()
+	field := strconv.FormatInt(uid, 10)
+	keys := h.rdb.Scan(ctx, 0, "gr:*", 500).Iterator()
+	for keys.Next(ctx) {
+		if id, ok := strings.CutPrefix(keys.Val(), keyRoom("")); ok {
+			_, err := h.update(id, func(r *RoomState) error { r.forget(uid); return nil })
+			if err != nil && !errors.Is(err, errNoRoom) {
+				log.Printf("clear deleted account %d off table %s: %v", uid, id, err)
+			}
+		} else if strings.HasPrefix(keys.Val(), "gr:pend:") {
+			h.rdb.HDel(ctx, keys.Val(), field)
+		}
+	}
+	if err := keys.Err(); err != nil {
+		log.Printf("clear deleted account %d off the tables: %v", uid, err)
+	}
+}
+
+// Reap ends the connections of accounts that no longer exist, in case the news
+// of a deletion never reached this instance.
+func (h *Hub) Reap() {
+	if h.Exists == nil {
+		return
+	}
+	h.mu.Lock()
+	all := make([]*Client, 0, len(h.clients))
+	for _, c := range h.clients {
+		all = append(all, c)
+	}
+	h.mu.Unlock()
+	for _, c := range all {
+		if !h.Exists(c.id) {
+			c.gone()
+		}
+	}
+}
+
+// gone tells a connection its account has been deleted, then closes it. The
+// app stops reconnecting, and the read loop leaves the table as it ends.
+func (c *Client) gone() {
+	if c.deleted.Swap(true) {
+		return
+	}
+	c.send1(map[string]any{"t": "deleted"})
 	time.AfterFunc(300*time.Millisecond, func() { c.conn.Close() })
 }
 
@@ -625,9 +724,12 @@ func (c *Client) exit(deliberate bool) {
 	c.room = ""
 	c.hub.setWhere(c.id, "")
 	c.hub.update(id, func(r *RoomState) error {
-		if deliberate {
+		switch {
+		case c.deleted.Load():
+			r.forget(c.id) // their name does not go in the line that says who left
+		case deliberate:
 			r.remove(c.id)
-		} else {
+		default:
 			r.drop(c.id, c.cid)
 		}
 		return nil
@@ -636,7 +738,20 @@ func (c *Client) exit(deliberate bool) {
 }
 
 func (c *Client) enter(id string) error {
+	// Should the news that the account was deleted have been lost on the way,
+	// it still takes no seat.
+	if c.hub.Exists != nil && !c.hub.Exists(c.id) {
+		c.gone()
+		return userErr("Your account has been deleted")
+	}
 	id = strings.ToUpper(strings.TrimSpace(id))
+	// A table that is gone is not worth leaving this one for.
+	left := c.room != ""
+	if left && c.room != id {
+		if n, err := c.hub.rdb.Exists(context.Background(), keyRoom(id)).Result(); err == nil && n == 0 {
+			return errNoRoom
+		}
+	}
 	c.exit(true)
 	c.hub.attach(c, id) // subscribe first so nothing published is missed
 	frame := ""
@@ -665,6 +780,9 @@ func (c *Client) enter(id string) error {
 	})
 	if err != nil {
 		c.hub.detach(c, id)
+		if left {
+			c.send1(map[string]any{"t": "left"}) // their screen still shows the old table
+		}
 		return err
 	}
 	c.room = id
@@ -676,7 +794,7 @@ func (c *Client) enter(id string) error {
 
 func (c *Client) readPump() {
 	defer func() {
-		c.exit(false)
+		c.exit(c.deleted.Load())
 		c.hub.unregister(c)
 		c.conn.Close()
 		close(c.send)
@@ -694,7 +812,7 @@ func (c *Client) readPump() {
 		}
 		c.conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 		var m inMsg
-		if json.Unmarshal(raw, &m) != nil {
+		if c.deleted.Load() || json.Unmarshal(raw, &m) != nil {
 			continue
 		}
 		switch m.T {
@@ -824,5 +942,12 @@ func (h *Hub) Serve(conn *websocket.Conn, uid int64, name string) {
 	h.conns.Add(1)
 	h.register(cl)
 	go cl.writePump()
+	// The account may have been deleted between the token check and here, too
+	// early for the deletion to have found this connection.
+	if h.Exists != nil && !h.Exists(uid) {
+		cl.gone()
+	} else {
+		h.deliverInvites(cl)
+	}
 	cl.readPump()
 }

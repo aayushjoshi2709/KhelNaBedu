@@ -19,21 +19,33 @@ type Friend struct {
 	Streak int    `json:"streak,omitempty"` // days in a row we played together
 	Today  bool   `json:"today,omitempty"`  // we already played together today
 	Tie    string `json:"tie,omitempty"`    // recent players only: friend, sent, asked or ""
+	// Recent players only: I turned down their request, so the app never
+	// suggests adding them. Adding them by hand still works.
+	Declined bool `json:"declined,omitempty"`
+	// Friends shown offline: an invite can still reach their phone. Quiet
+	// hours are left out, as the list would then tell their time of day.
+	Reach  bool `json:"reach,omitempty"`
+	hidden bool // chose to appear offline
+	phone  bool // has a phone to push to and has not muted invites
 }
 
 type friendList struct {
 	Friends  []Friend `json:"friends"`
-	Requests []Friend `json:"requests"` // people who asked me
-	Sent     []Friend `json:"sent"`     // people I asked, not accepted yet
-	Recent   []Friend `json:"recent"`   // people I last played with, newest first
+	Requests []Friend `json:"requests"`     // people who asked me
+	Sent     []Friend `json:"sent"`         // people I asked, not accepted yet
+	Recent   []Friend `json:"recent"`       // people I last played with, newest first
+	XP       int      `json:"xp,omitempty"` // XP this change paid, when it finished a getting-started step
 }
 
 func (a *App) friendList(me int64) (friendList, error) {
 	out := friendList{Friends: []Friend{}, Requests: []Friend{}, Sent: []Friend{}, Recent: []Friend{}}
 	rows, err := a.db.Query(`SELECT u.id, u.username, f.accepted, f.a = $1,
-		CASE WHEN f.a = $1 THEN f.fav_a ELSE f.fav_b END, f.streak, coalesce(f.last_play::text, '')
+		CASE WHEN f.a = $1 THEN f.fav_a ELSE f.fav_b END, f.streak, coalesce(f.last_play::text, ''), u.hidden,
+		NOT u.mute_invites AND EXISTS (SELECT 1 FROM devices d WHERE d.uid = u.id)
 		FROM friends f JOIN users u ON u.id = CASE WHEN f.a = $1 THEN f.b ELSE f.a END
-		WHERE f.a = $1 OR f.b = $1 ORDER BY lower(u.username) LIMIT 500`, me)
+		WHERE (f.a = $1 OR f.b = $1) AND NOT (f.b = $1 AND NOT f.accepted AND
+			EXISTS (SELECT 1 FROM declines d WHERE d.a = $1 AND d.b = f.a))
+		ORDER BY lower(u.username) LIMIT 500`, me)
 	day := today()
 	if err != nil {
 		return out, err
@@ -43,7 +55,7 @@ func (a *App) friendList(me int64) (friendList, error) {
 		var f Friend
 		var accepted, mine bool
 		var last string
-		if rows.Scan(&f.ID, &f.Name, &accepted, &mine, &f.Fav, &f.Streak, &last) != nil {
+		if rows.Scan(&f.ID, &f.Name, &accepted, &mine, &f.Fav, &f.Streak, &last, &f.hidden, &f.phone) != nil {
 			continue
 		}
 		f.Streak, f.Today = shownStreak(f.Streak, last, day), last == day
@@ -62,12 +74,19 @@ func (a *App) friendList(me int64) (friendList, error) {
 			ids[i] = f.ID
 		}
 		online, room := a.hub.Presence(ids)
+		pushing := pushURL() != "off"
 		for i := range out.Friends {
-			out.Friends[i].Online, out.Friends[i].Room = online[i], room[i]
+			f := &out.Friends[i]
+			if !f.hidden {
+				f.Online, f.Room = online[i], room[i]
+			}
+			f.Reach = !f.Online && f.phone && pushing
 		}
 	}
 	// Recent players. Only a friend's presence is shown; blocked people are left out.
-	rec, err := a.db.Query(`SELECT u.id, u.username FROM recent r JOIN users u ON u.id = r.b
+	rec, err := a.db.Query(`SELECT u.id, u.username,
+		EXISTS (SELECT 1 FROM declines d WHERE d.a = $1 AND d.b = r.b)
+		FROM recent r JOIN users u ON u.id = r.b
 		WHERE r.a = $1 AND NOT EXISTS (SELECT 1 FROM blocks k WHERE
 			(k.a = $1 AND k.b = r.b) OR (k.a = r.b AND k.b = $1))
 		ORDER BY r.at DESC LIMIT 8`, me)
@@ -88,13 +107,14 @@ func (a *App) friendList(me int64) (friendList, error) {
 	}
 	for rec.Next() {
 		var f Friend
-		if rec.Scan(&f.ID, &f.Name) != nil {
+		var declined bool
+		if rec.Scan(&f.ID, &f.Name, &declined) != nil {
 			continue
 		}
 		if fr, ok := tie[f.ID]; ok {
 			f = fr
 		}
-		f.Tie = kind[f.ID]
+		f.Tie, f.Declined = kind[f.ID], declined && kind[f.ID] == ""
 		out.Recent = append(out.Recent, f)
 	}
 	return out, nil
@@ -115,20 +135,29 @@ func (a *App) friends(w http.ResponseWriter, r *http.Request) {
 }
 
 // friendAdd sends a request, or accepts one the other person already sent.
+// Asking again after a decline looks the same to the sender, but the person
+// who declined is neither shown it nor told.
 func (a *App) friendAdd(w http.ResponseWriter, r *http.Request) {
 	a.friendChange(w, r, func(me, other int64) error {
+		// Adding someone takes back having declined them.
+		if _, err := a.db.Exec(`DELETE FROM declines WHERE a = $1 AND b = $2`, me, other); err != nil {
+			return err
+		}
 		res, err := a.db.Exec(`UPDATE friends SET accepted = TRUE WHERE a = $1 AND b = $2`, other, me)
 		if err != nil {
 			return err
 		}
 		if n, _ := res.RowsAffected(); n > 0 {
 			a.notify(other, me, "accepted", "New friend", a.username(me)+" accepted your friend request", map[string]any{"kind": "friends"})
+			// Having a friend is a getting-started step for both of them. The
+			// one who asked is paid here; the one who accepted, by the caller.
+			a.starterSync(other)
 			return nil
 		}
 		res, err = a.db.Exec(`INSERT INTO friends (a, b) SELECT $1, id FROM users WHERE id = $2
 			ON CONFLICT DO NOTHING`, me, other)
 		if err == nil {
-			if n, _ := res.RowsAffected(); n > 0 {
+			if n, _ := res.RowsAffected(); n > 0 && !a.declined(other, me) {
 				a.notify(other, me, "request", "Friend request", a.username(me)+" wants to be friends", map[string]any{"kind": "friends"})
 			}
 		}
@@ -165,9 +194,20 @@ func (a *App) friendFav(w http.ResponseWriter, r *http.Request) {
 // friendRemove unfriends, declines a request, or withdraws one.
 func (a *App) friendRemove(w http.ResponseWriter, r *http.Request) {
 	a.friendChange(w, r, func(me, other int64) error {
+		if _, err := a.db.Exec(`INSERT INTO declines (a, b) SELECT b, a FROM friends
+			WHERE a = $2 AND b = $1 AND NOT accepted ON CONFLICT DO NOTHING`, me, other); err != nil {
+			return err
+		}
 		_, err := a.db.Exec(`DELETE FROM friends WHERE (a = $1 AND b = $2) OR (a = $2 AND b = $1)`, me, other)
 		return err
 	})
+}
+
+// declined reports whether x turned down a request from y.
+func (a *App) declined(x, y int64) bool {
+	var ok bool
+	a.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM declines WHERE a = $1 AND b = $2)`, x, y).Scan(&ok)
+	return ok
 }
 
 func (a *App) friendChange(w http.ResponseWriter, r *http.Request, change func(me, other int64) error) {
@@ -198,19 +238,35 @@ func (a *App) friendChange(w http.ResponseWriter, r *http.Request, change func(m
 		fail(w, 400, "Pick another player")
 		return
 	}
-	if a.blockedWith(c.UID, []int64{req.ID}) && r.URL.Path == "/api/friends/add" {
-		fail(w, 403, "You can't add this player")
-		return
+	if r.URL.Path == "/api/friends/add" {
+		// An account that never confirmed its email costs nothing to make, so
+		// it may not send requests, or make someone's phone buzz.
+		var confirmed bool
+		if a.db.QueryRow(`SELECT verified FROM users WHERE id = $1`, c.UID).Scan(&confirmed) != nil || !confirmed {
+			fail(w, 403, "Confirm your email first")
+			return
+		}
+		if a.blockedWith(c.UID, []int64{req.ID}) {
+			fail(w, 403, "You can't add this player")
+			return
+		}
 	}
 	if err := change(c.UID, req.ID); err != nil {
 		fail(w, 500, "Could not update friends")
 		return
+	}
+	// Having a friend is one of the getting-started steps: accepting a request
+	// pays it here. Sending one pays nothing until the other person accepts.
+	xp := 0
+	if r.URL.Path == "/api/friends/add" {
+		_, xp, _ = a.starterSync(c.UID)
 	}
 	list, err := a.friendList(c.UID)
 	if err != nil {
 		fail(w, 500, "Could not load friends")
 		return
 	}
+	list.XP = xp
 	writeJSON(w, 200, list)
 }
 

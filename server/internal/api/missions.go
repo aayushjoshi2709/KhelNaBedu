@@ -1,6 +1,8 @@
 package api
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"time"
 )
@@ -18,7 +20,9 @@ type mission struct {
 	Have int    `json:"have"`
 	XP   int    `json:"xp"`
 	Done bool   `json:"done"`
-	stat func(tally) int
+	// Start marks a getting-started step (starter.go), not a daily mission.
+	Start bool `json:"start,omitempty"`
+	stat  func(tally) int
 }
 
 var missionPool = []mission{
@@ -64,6 +68,23 @@ func (a *App) missions(w http.ResponseWriter, r *http.Request) {
 	c, ok := a.auth(r)
 	if !ok {
 		fail(w, 401, "Please log in again")
+		return
+	}
+	// A new player gets the getting-started steps first. Reading them also
+	// pays for any step finished outside a game. If that read fails, say so:
+	// an empty answer would show a player who finished long ago all four
+	// steps as open, and the app keeps the list it has when this fails.
+	paid, _, err := a.starterSync(c.UID)
+	if errors.Is(err, sql.ErrNoRows) { // the account is gone, as in /api/me
+		fail(w, 401, "Please log in again")
+		return
+	}
+	if err != nil {
+		fail(w, 500, "Could not load missions")
+		return
+	}
+	if paid != starterAll {
+		writeJSON(w, 200, starterList(paid))
 		return
 	}
 	day := today()

@@ -40,8 +40,9 @@ export class Conn {
         return;
       }
       if (m.t === 'reconnect') return ws.close();
-      // The account was opened on another device: stop, do not fight over it.
-      if (m.t === 'kicked') this.stopped = true;
+      // The account was opened on another device, or deleted: stop, do not
+      // fight over it.
+      if (m.t === 'kicked' || m.t === 'deleted') this.stopped = true;
       if (m.t === 'joined') {
         this.room = m.room;
         this.rejoining = false;
@@ -72,6 +73,11 @@ export class Conn {
 
   close() {
     this.stopped = true;
-    this.ws?.close();
+    // A connection closed on purpose reports nothing more. Its close event can
+    // arrive after the connection that replaced it is already up, and would
+    // otherwise mark the app as offline while it is online.
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
   }
 }

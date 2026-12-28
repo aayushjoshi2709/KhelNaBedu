@@ -1,5 +1,4 @@
-import type React from 'react';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput, type InputRef } from '../text';
 import { api } from '../api';
@@ -11,12 +10,18 @@ import { C, FACE } from '../theme';
 import type { User } from '../types';
 import { Btn, ui, Tap } from '../ui';
 
-type Props = { onAuth: (token: string, user: User) => void };
+type Props = {
+  onAuth: (token: string, user: User) => void;
+  // For the account deletion page: sign in to an account that exists, never
+  // make one, and show header instead of the welcome art.
+  signInOnly?: boolean;
+  header?: ReactNode;
+};
 
 const TILES: IconName[] = ['forum', 'dice-5', 'handshake', 'microphone', 'drama-masks'];
 
-export function Auth({ onAuth }: Props) {
-  const [mode, setMode] = useState<'login' | 'register'>('register');
+export function Auth({ onAuth, signInOnly, header }: Props) {
+  const [mode, setMode] = useState<'login' | 'register'>(signInOnly ? 'login' : 'register');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -56,7 +61,7 @@ export function Auth({ onAuth }: Props) {
     try {
       const t = await providerToken(p);
       if (t) {
-        const res = await api<{ token: string; user: User }>('/api/oauth', { provider: p, token: t });
+        const res = await api<{ token: string; user: User }>('/api/oauth', { provider: p, token: t, existing: signInOnly });
         onAuth(res.token, res.user);
       }
     } catch (e: any) {
@@ -85,25 +90,31 @@ export function Auth({ onAuth }: Props) {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
         <View style={s.box}>
-          <View style={s.tiles}>
-            {TILES.map((t, i) => (
-              <View key={t} style={[s.tile, { transform: [{ rotate: `${(i - 2) * 5}deg` }, { translateY: Math.abs(i - 2) * 5 }] }]}>
-                <Icon name={t} size={26} color={FACE[i % FACE.length]} />
+          {header ?? (
+            <>
+              <View style={s.tiles}>
+                {TILES.map((t, i) => (
+                  <View key={t} style={[s.tile, { transform: [{ rotate: `${(i - 2) * 5}deg` }, { translateY: Math.abs(i - 2) * 5 }] }]}>
+                    <Icon name={t} size={26} color={FACE[i % FACE.length]} />
+                  </View>
+                ))}
               </View>
-            ))}
-          </View>
-          <Text style={s.logo}>
-            KhelNa<Text style={{ color: C.accent }}>Bedu</Text>
-          </Text>
-          <Text style={s.tag}>Play games. Make friends.</Text>
+              <Text style={s.logo}>
+                KhelNa<Text style={{ color: C.accent }}>Bedu</Text>
+              </Text>
+              <Text style={s.tag}>Play games. Make friends.</Text>
+            </>
+          )}
 
-          <View style={s.seg}>
-            {(['register', 'login'] as const).map((m) => (
-              <Tap key={m} style={[s.segItem, mode === m && s.segOn]} onPress={() => (setMode(m), setError(''), setTouched({ e: false, u: false, p: false }))}>
-                <Text style={[s.segText, mode === m && { color: C.text }]}>{m === 'register' ? 'New here' : 'Log in'}</Text>
-              </Tap>
-            ))}
-          </View>
+          {!signInOnly && (
+            <View style={s.seg}>
+              {(['register', 'login'] as const).map((m) => (
+                <Tap key={m} style={[s.segItem, mode === m && s.segOn]} onPress={() => (setMode(m), setError(''), setTouched({ e: false, u: false, p: false }))}>
+                  <Text style={[s.segText, mode === m && { color: C.text }]}>{m === 'register' ? 'New here' : 'Log in'}</Text>
+                </Tap>
+              ))}
+            </View>
+          )}
 
           {reg && (
             <View style={s.fieldBox}>
@@ -210,7 +221,11 @@ export function Auth({ onAuth }: Props) {
               <Text style={s.socialText}>{social === p.id ? 'Opening…' : `Continue with ${PROVIDER_NAME[p.id]}`}</Text>
             </Tap>
           ))}
-          <Text style={s.foot}>Free to play · No phone number needed</Text>
+          <Text style={s.foot}>
+            {signInOnly
+              ? 'Signed up with Google or Apple and cannot sign in here? Use “Forgot password?” to set a password by email first.'
+              : 'Free to play · No phone number needed'}
+          </Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

@@ -1,15 +1,24 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { Icon } from '../icons';
 import { C } from '../theme';
 import type { User } from '../types';
-import { Btn, IconTile, Tap, ui } from '../ui';
+import { Btn, IconTile, Sheet, Tap, ui } from '../ui';
+import { DeleteAccount } from './DeleteAccount';
 
 // Shown after sign-up, and at login for an account whose email is not
 // confirmed yet. Nothing else in the app opens until the code is right.
-export function Verify({ user, token, onDone, onLogout }: { user: User; token: string; onDone: (u: User) => void; onLogout: () => void }) {
+export function Verify({ user, token, onDone, onLogout, onDeleted }: {
+  user: User;
+  token: string;
+  onDone: (u: User) => void;
+  onLogout: () => void;
+  onDeleted: () => void;
+}) {
+  const [deleteAsk, setDeleteAsk] = useState(false);
+  const deleting = useRef(false); // a request is in flight: the sheet stays
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -90,8 +99,14 @@ export function Verify({ user, token, onDone, onLogout }: { user: User; token: s
               <Icon name="logout" size={13} color={C.dim} /> Log out
             </Text>
           </Tap>
+          <Tap onPress={() => setDeleteAsk(true)} hitSlop={12} style={{ alignSelf: 'center', paddingVertical: 8 }} accessibilityRole="button">
+            <Text style={{ color: C.mute, fontSize: 14, fontWeight: '700' }}>Delete account</Text>
+          </Tap>
         </View>
       </ScrollView>
+      <Sheet visible={deleteAsk} onClose={() => !deleting.current && setDeleteAsk(false)}>
+        {deleteAsk && <DeleteAccount user={user} token={token} onDeleted={onDeleted} onCancel={() => setDeleteAsk(false)} onBusy={(b) => (deleting.current = b)} />}
+      </Sheet>
     </KeyboardAvoidingView>
   );
 }

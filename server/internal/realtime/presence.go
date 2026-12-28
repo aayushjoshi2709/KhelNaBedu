@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"gameroom/server/internal/games"
+	"log"
 	"strconv"
 	"time"
 )
@@ -85,7 +86,10 @@ func (h *Hub) Presence(ids []int64) (online []bool, room []string) {
 // invite asks a friend to come to this player's table, opening a private one
 // first if they are not at a table. The friend gets it wherever they are
 // connected. A friend who is not in the app gets a push on their phone if
-// they allowed notifications; otherwise the invite is refused.
+// they allowed notifications, and the invite waits for them to open the app;
+// otherwise it is refused. Someone who appears offline is answered for in the
+// same way, so asking does not give them away, though an invite that goes
+// through also reaches them in the app.
 func (c *Client) invite(to int64, game string) error {
 	h := c.hub
 	if h.AreFriends == nil || !h.AreFriends(c.id, to) {
@@ -95,17 +99,20 @@ func (c *Client) invite(to int64, game string) error {
 	if n, _ := h.rdb.Exists(context.Background(), keyOnline(to)).Result(); n == 0 {
 		online = false
 	}
+	// Asked either way, so that the answer takes as long for someone offline.
+	hidden := h.Hidden != nil && h.Hidden(to)
+	seen := online && !hidden
 	gameName := "" // named only when the invite is for one game
 	if info := games.ByID(game); info != nil {
 		gameName = info.Name
 	}
-	if !online {
+	if !seen {
 		text := c.name + " wants to play with you"
 		if gameName != "" {
 			text = c.name + " wants to play " + gameName + " with you"
 		}
 		if h.Notify == nil || !h.Notify(to, c.id, "invite", "Come and play", text, map[string]any{"kind": "invite", "from": c.id}) {
-			return userErr("They are not online right now")
+			return userErr("They are offline and can't be notified right now")
 		}
 	}
 	// One invite to the same friend every few seconds is plenty.
@@ -122,15 +129,131 @@ func (c *Client) invite(to int64, game string) error {
 			return err
 		}
 	}
+	// Whoever is answered for as away gets the longer seat, so that the two
+	// cannot be told apart.
+	if !seen {
+		h.hold(c.room, c.id)
+	}
+	// The push names no table: the invite is kept here until they open the app.
+	// It is kept before it is published, so someone who connects in between
+	// gets it one way or the other.
 	if !online {
-		// The push tells them; the room code reaches them when they open the app
-		// and this player invites again or they tap Join on the friend's row.
-		c.send1(map[string]any{"t": "invited", "to": to, "push": true})
-		return nil
+		h.keepInvite(to, c.id, pendingInvite{Room: c.room, Name: c.name, Game: gameName, At: time.Now().UnixMilli()})
 	}
 	body, _ := json.Marshal(map[string]any{"t": "invite", "from": c.id, "name": c.name, "room": c.room, "game": gameName})
 	b, _ := json.Marshal(map[string]any{"invite": to, "body": json.RawMessage(body)})
 	h.rdb.Publish(context.Background(), chanCtl, b)
-	c.send1(map[string]any{"t": "invited", "to": to})
+	reply := map[string]any{"t": "invited", "to": to}
+	if !seen {
+		reply["push"] = true
+	}
+	c.send1(reply)
 	return nil
+}
+
+// hold keeps a private table, and the asker's seat in it, for a while after
+// they drop.
+func (h *Hub) hold(room string, uid int64) {
+	h.update(room, func(r *RoomState) error {
+		if !r.Auto && r.member(uid) != nil {
+			r.Holder, r.HeldUntil, r.changed = uid, time.Now().Add(InviteTTL).UnixMilli(), true
+		}
+		return nil
+	})
+}
+
+// InviteTTL is how long an invite waits for a friend who was not in the app
+// when it was sent.
+const InviteTTL = 10 * time.Minute
+
+// keyPending holds the invites waiting for a player: one field per friend who
+// asked, so asking again replaces the older one.
+func keyPending(uid int64) string { return "gr:pend:" + strconv.FormatInt(uid, 10) }
+
+type pendingInvite struct {
+	Room string `json:"room"`
+	Name string `json:"name"` // of the friend who asked
+	Game string `json:"game,omitempty"`
+	At   int64  `json:"at"` // unix ms
+}
+
+func (h *Hub) keepInvite(to, from int64, in pendingInvite) {
+	b, _ := json.Marshal(in)
+	ctx := context.Background()
+	pipe := h.rdb.TxPipeline()
+	pipe.HSet(ctx, keyPending(to), strconv.FormatInt(from, 10), b)
+	pipe.Expire(ctx, keyPending(to), InviteTTL)
+	if _, err := pipe.Exec(ctx); err != nil {
+		log.Printf("keep invite from %d for %d: %v", from, to, err)
+	}
+}
+
+// deliverInvites shows a player who has just connected the newest invite that
+// was sent while they were away and whose sender is still at that table. When
+// none of those tables can be joined any more it says who asked, so that a
+// tapped notification does not lead nowhere. Each invite is handed over once.
+func (h *Hub) deliverInvites(c *Client) {
+	ctx := context.Background()
+	pipe := h.rdb.TxPipeline()
+	kept := pipe.HGetAll(ctx, keyPending(c.id))
+	pipe.Del(ctx, keyPending(c.id))
+	if _, err := pipe.Exec(ctx); err != nil {
+		return
+	}
+	var open, closed *pendingInvite
+	var from int64
+	for field, v := range kept.Val() {
+		uid, err := strconv.ParseInt(field, 10, 64)
+		in := &pendingInvite{}
+		if err != nil || json.Unmarshal([]byte(v), in) != nil || time.Since(time.UnixMilli(in.At)) > InviteTTL {
+			continue
+		}
+		if h.Opened != nil {
+			h.Opened(c.id, uid)
+		}
+		// Someone unfriended or blocked since then is not heard from.
+		if h.AreFriends == nil || !h.AreFriends(c.id, uid) {
+			continue
+		}
+		switch {
+		case h.seated(in.Room, uid):
+			if open == nil || in.At > open.At {
+				open, from = in, uid
+			}
+		case closed == nil || in.At > closed.At:
+			closed = in
+		}
+	}
+	switch {
+	case open != nil:
+		c.send1(map[string]any{"t": "invite", "from": from, "name": open.Name, "room": open.Room, "game": open.Game})
+	case closed != nil:
+		c.send1(map[string]any{"t": "missed", "name": closed.Name})
+	}
+}
+
+// seated reports whether a player still has their seat at a table and may be
+// waiting in it: they are there, or went quiet recently enough to get it back.
+// One who is connected again, but not at the table, has started over.
+func (h *Hub) seated(room string, uid int64) bool {
+	ctx := context.Background()
+	raw, err := h.rdb.Get(ctx, keyRoom(room)).Bytes()
+	if err != nil {
+		return false
+	}
+	var r RoomState
+	if json.Unmarshal(raw, &r) != nil || r.decode() != nil {
+		return false
+	}
+	m, now := r.member(uid), time.Now()
+	switch {
+	case m == nil:
+		return false
+	case m.Away == 0:
+		return true
+	case now.Sub(time.UnixMilli(m.Away)) > r.grace(uid, now):
+		return false
+	}
+	n, err := h.rdb.Exists(ctx, keyOnline(uid)).Result()
+	return err == nil && n == 0
 }

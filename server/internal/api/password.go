@@ -77,8 +77,12 @@ func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tries, _ := a.rdb.Incr(ctx, fmt.Sprintf(keyResetTry, id)).Result()
-	a.rdb.Expire(ctx, fmt.Sprintf(keyResetTry, id), codeTTL)
+	tries, err := a.countTry(ctx, fmt.Sprintf(keyResetTry, id), codeTTL)
+	if err != nil {
+		log.Printf("reset %d: %v", id, err)
+		fail(w, 500, "Could not check the code. Try again")
+		return
+	}
 	if tries > codeMaxTry {
 		a.rdb.Del(ctx, fmt.Sprintf(keyReset, id))
 		fail(w, 429, "Too many wrong codes. Ask for a new code")

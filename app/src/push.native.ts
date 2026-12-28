@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { api } from './api';
+import { api, within } from './api';
 import type { PushState } from './push';
 
 export type { PushState };
@@ -60,6 +60,21 @@ export async function disablePush(token: string | null): Promise<void> {
   if (!t) return;
   await AsyncStorage.removeItem(KEY);
   if (token) await api('/api/push/unregister', { token: t }, token).catch(() => {});
+}
+
+// The Notifications switch. Unlike logging out, it says when it failed: if the
+// server could not be told, this phone still gets pushes and must not read as
+// off.
+export async function turnPushOff(token: string): Promise<boolean> {
+  const t = await AsyncStorage.getItem(KEY);
+  if (!t) return true;
+  try {
+    await within(api('/api/push/unregister', { token: t }, token));
+  } catch {
+    return false;
+  }
+  await AsyncStorage.removeItem(KEY);
+  return true;
 }
 
 // Runs cb with the push's kind ("friends" or "invite") when the player taps one.

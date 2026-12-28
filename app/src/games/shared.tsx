@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { Icon } from '../icons';
 import { Text } from '../text';
-import { C, SEAT } from '../theme';
+import { C, SEAT, SEAT_MARK } from '../theme';
 
 // Every game screen gets the server's public state `g`, the viewer's player
 // index (`me`, -1 when watching), player names by index, and `act` to send a
@@ -14,15 +16,34 @@ export type GameProps = {
   width: number;
 };
 
-export function Scores({ scores, names, me }: { scores: number[]; names: string[]; me: number }) {
+// marks: something to show before each name, such as the colour they play.
+export function Scores({ scores, names, me, marks }: { scores: number[]; names: string[]; me: number; marks?: ReactNode[] }) {
   return (
     <View style={s.scores}>
       {scores.map((v, i) => (
         <View key={i} style={[s.chip, { borderColor: SEAT[i % SEAT.length] }]}>
+          {marks?.[i]}
           <Text style={s.chipName} numberOfLines={1}>
             {i === me ? 'You' : names[i]}
           </Text>
           <Text style={s.chipScore}>{v}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// Whose piece is which, on boards where everyone's pieces look alike apart
+// from colour and shape. seats holds each player's colour number.
+export function SeatKey({ seats, names, me }: { seats: number[]; names: string[]; me: number }) {
+  return (
+    <View style={s.scores}>
+      {seats.map((seat, p) => (
+        <View key={p} style={[s.chip, { borderColor: SEAT[seat % SEAT.length] }]}>
+          <Icon name={SEAT_MARK[seat % SEAT_MARK.length]} size={14} color={SEAT[seat % SEAT.length]} />
+          <Text style={s.chipName} numberOfLines={1}>
+            {p === me ? 'You' : names[p]}
+          </Text>
         </View>
       ))}
     </View>

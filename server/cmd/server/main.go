@@ -9,6 +9,8 @@
 //	JWT_SECRET     token signing key, must be the same on every instance
 //	TURN_URL, TURN_USER, TURN_PASS   optional TURN relay for voice
 //	DEV_PURCHASES  set to 1 to grant purchases without store verification
+//	DELETED_KEEP_DAYS  how long sign-up details of a deleted account are
+//	                   kept (default 180, 0 keeps none)
 package main
 
 import (
@@ -60,6 +62,29 @@ func main() {
 	}
 
 	app := api.New(db, rdb, []byte(secret))
+
+	// India's IT Rules 2021, rule 3(1)(h), ask for registration details to be
+	// kept 180 days after an account goes: say so if told to keep them less.
+	if n, err := strconv.Atoi(env("DELETED_KEEP_DAYS", "")); err == nil && n >= 0 && n < 180 {
+		log.Printf("warning: DELETED_KEEP_DAYS=%d is under the 180 days India's IT Rules ask for", n)
+	}
+	if why := api.AppleRevokeProblem(); why != "" {
+		log.Printf("warning: Sign in with Apple is on, but deleting an account will not withdraw Apple's access: %s", why)
+	}
+
+	// What was set aside from deleted accounts, and the record of who played
+	// together, are erased once their time is up.
+	go func() {
+		for {
+			if err := app.PurgeDeleted(); err != nil {
+				log.Printf("purge deleted accounts: %v", err)
+			}
+			if err := app.PurgePairs(); err != nil {
+				log.Printf("purge games played together: %v", err)
+			}
+			time.Sleep(6 * time.Hour)
+		}
+	}()
 
 	srv := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

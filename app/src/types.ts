@@ -6,6 +6,7 @@ export type User = {
   streak?: number; // days in a row, 0 if it has lapsed
   today?: boolean; // already played today
   gain?: number; bonus?: number; // XP from the last finished game, and its lucky part
+  games?: number; // every game recorded for the player; it moves exactly when a game is paid
 };
 export type GameInfo = { id: string; name: string; desc: string; min: number; max: number };
 export type RoomInfo = { id: string; name: string; members: number; max: number; game: string; playing: boolean; auto: boolean };
@@ -22,10 +23,28 @@ export type Room = {
   v: number;
   auto?: boolean; solo?: boolean; // an online table: no host, the game starts by itself
   startAt?: number; // unix ms of the pending start, 0 if none
+  rest?: boolean; // between games, waiting to be asked for the next one: nobody touched the last
+  idle?: boolean;
+  hold?: boolean; // the next game is waiting a moment // no person has touched this game: once over, it did not count
 };
 export type IceServer = { urls: string; username?: string; credential?: string };
-export type Friend = { id: number; name: string; online: boolean; room: string; fav?: boolean; streak?: number; today?: boolean; tie?: 'friend' | 'sent' | 'asked' | '' };
-export type FriendList = { friends: Friend[]; requests: Friend[]; sent: Friend[]; recent?: Friend[] };
-export type Mission = { id: string; text: string; goal: number; have: number; xp: number; done: boolean };
+export type Friend = {
+  id: number;
+  name: string;
+  online: boolean;
+  room: string;
+  reach?: boolean; // shown offline, but an invite can reach their phone
+  fav?: boolean;
+  streak?: number;
+  today?: boolean;
+  tie?: 'friend' | 'sent' | 'asked' | '';
+  declined?: boolean; // recent players only: I turned down their request
+};
+export type FriendList = { friends: Friend[]; requests: Friend[]; sent: Friend[]; recent?: Friend[]; xp?: number };
+// start marks a getting-started step: one of the one-time steps a new player sees before daily missions.
+export type Mission = { id: string; text: string; goal: number; have: number; xp: number; done: boolean; start?: boolean };
 export type ShopItem = { id: string; name: string; kind: string; price: number; owned: boolean };
 export type Shop = { coins: number; frame: string; items: ShopItem[]; freezes: number; freezePrice: number; freezeMax: number };
+
+// What the player chose about being seen online and being told things.
+export type Settings = { hidden: boolean; invites: boolean; friends: boolean; quiet: boolean };

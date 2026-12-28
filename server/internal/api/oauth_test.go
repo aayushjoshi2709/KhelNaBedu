@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 )
@@ -70,5 +71,13 @@ func TestNameBase(t *testing.T) {
 		if got := nameBase(in); got != want {
 			t.Errorf("nameBase(%+v) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestProviderErrorsDoNotCarryTheToken(t *testing.T) {
+	var into struct{}
+	err := getJSON("http://127.0.0.1:1/tokeninfo?id_token=SECRET-TOKEN", &into)
+	if err == nil || strings.Contains(err.Error(), "SECRET-TOKEN") {
+		t.Fatalf("error = %v", err)
 	}
 }

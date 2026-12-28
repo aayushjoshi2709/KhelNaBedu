@@ -1,7 +1,15 @@
 // Design tokens. One family: violet is the brand, the cover colours are its
 // cool neighbours, and yellow is the single warm colour, kept for the main
-// action on a screen only; violet marks
+// action on a screen and for what was earned (XP, coins, ticks); violet marks
 // selection, links and "yours"; green means voice or success.
+//
+// Why it is used this way (sources in docs/ENGAGEMENT.md):
+//  - what draws the eye first is contrast with the surroundings, more than
+//    any one hue, so the warm colour is kept rare;
+//  - brightness lifts mood and saturation raises excitement, so the fullest,
+//    brightest colour is saved for covers and for the moment of a win;
+//  - on a dark page pure, fully saturated colours shimmer, so text and small
+//    marks use the lighter tints (FACE, violet) and not the cover colours.
 export const C = {
   bg: '#130F1E',
   card: '#1D1830', // surface 1
@@ -27,6 +35,9 @@ export const C = {
 
 // Player colours by seat, used inside a game where pieces must be told apart: red, green, yellow, blue, then extras.
 export const SEAT = ['#FF5C7A', '#22D39A', '#FFD166', '#4CC9F0', '#B388FF', '#FF9F1C', '#9BD16F', '#F78FB3'];
+// A shape for each of the first four seats, so that pieces can be told apart
+// without relying on colour (red and green look alike to some players).
+export const SEAT_MARK = ['circle', 'triangle', 'square', 'rhombus'] as const;
 
 // Game cover colours: full, saturated fills so each game reads as its own
 // tile, the way game apps show cover art. White text passes 4.5:1 on all.
@@ -34,7 +45,8 @@ export const SEAT = ['#FF5C7A', '#22D39A', '#FFD166', '#4CC9F0', '#B388FF', '#FF
 // no two clash and none fights the yellow button.
 export const ART = ['#6C47FF', '#2B6FE3', '#0C7E8F', '#0B8259', '#B5379A', '#D23A66'];
 export const ON_ART = '#FFFFFF';
-export const ON_ART_DIM = 'rgba(255,255,255,0.88)';
+// Full white: anything fainter falls under 4.5:1 contrast on some covers.
+export const ON_ART_DIM = '#FFFFFF';
 export const ART_LINE = 'rgba(255,255,255,0.24)';
 
 // Light tints of the cover colours, for people's pictures outside a game.

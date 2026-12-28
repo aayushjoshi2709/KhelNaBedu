@@ -28,8 +28,9 @@ func TestBotsFillAndFinishEveryGame(t *testing.T) {
 			}
 			started = true
 			for _, mv := range games.BotMoves(r.game, 0) { // the human, seat 0
-				if r.game.Act(0, json.RawMessage(mv)) == nil {
-					r.afterMove()
+				// Through handle, as a real player's move arrives: that is
+				// what marks the game as played by a person.
+				if r.handle(1, "asha", inMsg{T: "act", Data: json.RawMessage(mv)}) == nil {
 					break
 				}
 			}
@@ -49,8 +50,13 @@ func TestBotsFillAndFinishEveryGame(t *testing.T) {
 		if bots != info.Min-1 {
 			t.Fatalf("%s: want %d bots, got %d", info.ID, info.Min-1, bots)
 		}
-		if r.result == nil || !r.result.practice {
+		if !r.Idle && (r.result == nil || !r.result.practice) {
 			t.Fatalf("%s: a game against a bot must be recorded as practice, got %+v", info.ID, r.result)
+		}
+		// A game the person never took a turn in (in Tambola every prize can
+		// go to the bot first) earns nothing.
+		if r.Idle && r.result != nil {
+			t.Fatalf("%s: a game nobody touched was recorded: %+v", info.ID, r.result)
 		}
 		// When the last person leaves, the bots go too and the table closes.
 		r.remove(1)

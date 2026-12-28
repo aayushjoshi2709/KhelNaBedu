@@ -98,8 +98,12 @@ func (a *App) verifyEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	tries, _ := a.rdb.Incr(ctx, fmt.Sprintf(keyCodeTry, c.UID)).Result()
-	a.rdb.Expire(ctx, fmt.Sprintf(keyCodeTry, c.UID), codeTTL)
+	tries, err := a.countTry(ctx, fmt.Sprintf(keyCodeTry, c.UID), codeTTL)
+	if err != nil {
+		log.Printf("verify %d: %v", c.UID, err)
+		fail(w, 500, "Could not check the code. Try again")
+		return
+	}
 	if tries > codeMaxTry {
 		a.rdb.Del(ctx, fmt.Sprintf(keyCode, c.UID))
 		fail(w, 429, "Too many wrong codes. Ask for a new code")
@@ -147,4 +151,18 @@ func (a *App) resendCode(w http.ResponseWriter, r *http.Request) {
 		log.Printf("send code: %v", err)
 		fail(w, 502, "Could not send the email. Try again")
 	}
+}
+
+// countTry counts one guess against key and returns how many there have been.
+// A guess counts even if the caller has hung up, and if Redis cannot count it
+// that is an error: a limit that cannot be kept must not stand open.
+func (a *App) countTry(ctx context.Context, key string, ttl time.Duration) (int64, error) {
+	ctx = context.WithoutCancel(ctx)
+	pipe := a.rdb.TxPipeline()
+	n := pipe.Incr(ctx, key)
+	pipe.ExpireNX(ctx, key, ttl)
+	if _, err := pipe.Exec(ctx); err != nil {
+		return 0, fmt.Errorf("count tries: %w", err)
+	}
+	return n.Val(), nil
 }

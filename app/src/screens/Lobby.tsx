@@ -2,16 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../text';
-import { api } from '../api';
+import { api, within } from '../api';
 import { Banner } from '../ads';
 import { gameIcon, SOCIAL } from '../games';
 import { Icon, type IconName } from '../icons';
-import { disablePush, enablePush, onPushTap, pushState, type PushState } from '../push';
+import { enablePush, onPushTap, pushState, turnPushOff, type PushState } from '../push';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, C, colorOf, FACE, MAX_W, ON_ART, ON_ART_DIM, SEAT } from '../theme';
-import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission, Shop } from '../types';
+import type { Friend, FriendList, GameInfo, RoomInfo, User, Mission, Settings, Shop } from '../types';
 import { RAIL_W, useLayout } from '../layout';
-import { Avatar, Btn, ConnBar, IconTile, Sheet, ui, Tap } from '../ui';
+import { DeleteAccount } from './DeleteAccount';
+import { Avatar, BlockAsk, Btn, ConnBar, IconTile, Sheet, SheetClose, ToggleRow, ui, Tap } from '../ui';
 
 type Props = {
   user: User;
@@ -21,7 +22,9 @@ type Props = {
   online: boolean;
   games: GameInfo[];
   onLogout: () => void;
+  onDeleted: () => void; // the account was deleted from Me
   onRemoveAds: () => void;
+  onBlocked: (id: number) => void;
   refreshUser: () => void;
 };
 
@@ -42,12 +45,14 @@ const TABS: { id: Tab; icon: IconName; on: IconName; label: string }[] = [
 //   Friends - people you added, who is online, requests
 //   Tables - join people who are already waiting
 //   Me     - stats, leaderboard, remove ads, log out
-export function Lobby({ user, token, conn, notify, online, games, onLogout, onRemoveAds, refreshUser }: Props) {
+export function Lobby({ user, token, conn, notify, online, games, onLogout, onDeleted, onRemoveAds, onBlocked, refreshUser }: Props) {
   const [tab, setTab] = useState<Tab>('home');
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [roomsReady, setRoomsReady] = useState(false); // first fetch finished
   const [friendsReady, setFriendsReady] = useState(false);
   const [logoutAsk, setLogoutAsk] = useState(false);
+  const [deleteAsk, setDeleteAsk] = useState(false);
+  const deleting = useRef(false); // a request is in flight: the sheet stays
   // Shown once per account on this device, the first time Home opens.
   const [welcome, setWelcome] = useState(false);
   const welcomeKey = `welcomed:${user.id}`;
@@ -89,16 +94,58 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   const [joinOpen, setJoinOpen] = useState(false);
   const [picked, setPicked] = useState<GameInfo | null>(null);
   const L = useLayout();
-  const [fl, setFl] = useState<FriendList>({ friends: [], requests: [], sent: [] });
-
+  const tight = L.width < 400; // no room for a whole name beside a worded button
+  const [fl, setFlState] = useState<FriendList>({ friends: [], requests: [], sent: [] });
+  // Every friends list goes through setFl, which remembers the one before.
+  const flSeen = useRef<FriendList | null>(null);
+  const setFl = (l: FriendList) => {
+    flSeen.current = l;
+    setFlState(l);
+  };
+  // The list is read again every few seconds. Someone this player asked may
+  // have accepted meanwhile: say so, and say what it earned only after the
+  // server has confirmed that the "Add a friend" step is now paid.
+  const loadFriends = () =>
+    api<FriendList>('/api/friends', undefined, token)
+      .then((l) => {
+        const was = flSeen.current;
+        setFl(l);
+        const pal = was && l.friends.find((f) => was.sent.some((x) => x.id === f.id));
+        if (!pal) return;
+        const open = missionsNow.current.find((m) => m.id === 'add' && !m.done);
+        api<Mission[]>('/api/missions', undefined, token)
+          .then((ms) => {
+            setMissions(ms);
+            const paid = !!open && !ms.some((m) => m.id === 'add' && !m.done);
+            if (paid) refreshUser();
+            notify(`${pal.name} accepted your friend request` + (paid ? ` · +${open.xp} XP` : ''));
+          })
+          .catch(() => notify(`${pal.name} accepted your friend request`));
+      })
+      .catch(() => {})
+      .finally(() => setFriendsReady(true));
   useEffect(() => {
-    const load = () => api<FriendList>('/api/friends', undefined, token).then(setFl).catch(() => {}).finally(() => setFriendsReady(true));
-    load();
-    const t = setInterval(load, 6000);
+    loadFriends();
+    const t = setInterval(loadFriends, 6000);
     return () => clearInterval(t);
   }, []);
+  // Accepting a friend request can finish a getting-started step; the server
+  // then says how much XP it paid. Sending one pays nothing until it is accepted.
+  const stepPaid = (l: FriendList, msg = '') => {
+    if (l.xp) refreshUser();
+    const text = [msg, l.xp ? `+${l.xp} XP` : ''].filter(Boolean).join(' · ');
+    if (text) notify(text);
+  };
   const friendAct = (path: 'add' | 'remove', id: number) =>
-    api<FriendList>(`/api/friends/${path}`, { id }, token).then(setFl).catch((e) => notify(e.message));
+    api<FriendList>(`/api/friends/${path}`, { id }, token)
+      .then((l) => {
+        setFl(l);
+        // Said from the answer: a request accepted here may have been taken
+        // back meanwhile, which makes this a new request the other way.
+        const said = l.friends.some((f) => f.id === id) ? 'You are now friends' : 'Friend request sent';
+        stepPaid(l, path === 'add' ? said : '');
+      })
+      .catch((e) => notify(e.message));
   const [friend, setFriend] = useState<Friend | null>(null); // the friend whose menu is open
   const [removeAsk, setRemoveAsk] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
@@ -106,6 +153,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   // Notifications: off until the player turns them on from Friends or Me.
   const [push, setPush] = useState<PushState>('unavailable');
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushNote, setPushNote] = useState(''); // how the last change went
   useEffect(() => {
     pushState().then(setPush);
     return onPushTap(() => setTab('friends'));
@@ -113,14 +161,59 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   const togglePush = async () => {
     if (pushBusy) return;
     setPushBusy(true);
-    if (push === 'on') {
-      await disablePush(token);
-      notify('Notifications are off');
-    } else {
-      notify(await enablePush(token));
-    }
+    let said = 'Notifications are off';
+    if (push !== 'on') said = await enablePush(token);
+    else if (!(await turnPushOff(token))) said = 'Could not turn notifications off. Try again.';
+    setPushNote(said); // the pop-up covers the toast
+    notify(said);
     setPush(await pushState());
     setPushBusy(false);
+  };
+  // What the player chose about being seen online and being told things.
+  const [prefs, setPrefs] = useState<Settings | null>(null);
+  const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefsErr, setPrefsErr] = useState('');
+  // Reads and saves go one at a time, and only the newest answer is shown, so
+  // quick taps cannot leave a switch saying something the server does not have.
+  // When the newest one fails, the switches show what the server last said.
+  const prefsJobs = useRef<{ last: Promise<void>; count: number; saved: Settings | null }>({ last: Promise.resolve(), count: 0, saved: null });
+  const askPrefs = (body?: object, chosen?: boolean) => {
+    const q = prefsJobs.current;
+    const mine = ++q.count;
+    q.last = q.last.then(() =>
+      within(api<Settings>('/api/settings', body, token)).then(
+        (p) => {
+          q.saved = p;
+          if (mine === q.count) setPrefs(p);
+        },
+        (e) => {
+          setPrefsErr(e.message);
+          if (mine === q.count) setPrefs(q.saved);
+          if (!chosen) return;
+          notify(e.message); // the pop-up may be closed by now
+          askPrefs(); // it may have been saved all the same
+        },
+      ),
+    );
+  };
+  // Read when the Lobby opens and whenever the connection comes back. A phone
+  // that gets pushes also sends its clock, which quiet hours go by and which
+  // moves with travel and summer time.
+  useEffect(() => {
+    if (online) askPrefs(push === 'on' ? { tz: -new Date().getTimezoneOffset() } : undefined);
+  }, [token, online, push]);
+  const openPrefs = () => {
+    setPushNote('');
+    setPrefsErr('');
+    setPrefsOpen(true);
+    askPrefs();
+  };
+  // The switch moves at once.
+  const choose = (change: Partial<Settings>) => {
+    setPrefs((p) => p && { ...p, ...change });
+    setPrefsErr('');
+    const tz = change.quiet ? { tz: -new Date().getTimezoneOffset() } : {};
+    askPrefs({ ...change, ...tz }, true);
   };
   const [blocked, setBlocked] = useState<Friend[]>([]);
   const openBlocked = () => {
@@ -128,19 +221,97 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
     api<Friend[]>('/api/blocks', undefined, token).then(setBlocked).catch((e) => notify(e.message));
   };
   const unblock = (id: number) => api<Friend[]>('/api/unblock', { id }, token).then(setBlocked).catch((e) => notify(e.message));
+  const create = (game?: string) => conn.send({ t: 'create', name: `${user.name}'s table`, game });
   const [missions, setMissions] = useState<Mission[]>([]);
+  const missionsNow = useRef<Mission[]>([]); // for the timers above, which outlive a render
+  missionsNow.current = missions;
+  const [missionsReady, setMissionsReady] = useState(false);
   const [missionsOpen, setMissionsOpen] = useState(false);
+  // Asking for the missions can itself pay a step that was finished while the
+  // app was closed, after the XP on this screen was read. So the first answer
+  // is followed by one fresh read of the player.
+  const settled = useRef(false);
   useEffect(() => {
-    api<Mission[]>('/api/missions', undefined, token).then(setMissions).catch(() => {});
-  }, [token, user.xp]);
+    api<Mission[]>('/api/missions', undefined, token)
+      .then((ms) => {
+        setMissions(ms);
+        if (!settled.current) {
+          settled.current = true;
+          refreshUser();
+        }
+      })
+      .catch(() => {})
+      .finally(() => setMissionsReady(true));
+  }, [token, user.xp, fl.friends.length]);
   const missionsDone = missions.filter((m) => m.done).length;
+  // A new player gets four one-time steps here in place of daily missions.
+  const starting = missions.some((m) => m.start);
+  const nextStep = missions.find((m) => !m.done);
   const [rec, setRec] = useState<Friend | null>(null); // a recent player who is not a friend yet
+  const [asker, setAsker] = useState<Friend | null>(null); // whose friend request is open
+  const [blocking, setBlocking] = useState(false); // the pop-up is asking whether to block
+  // The one button on the getting-started sheet does whatever the next step
+  // needs. "Add a friend" is done when someone has accepted, so while a
+  // request waits the button offers the next most useful thing instead.
+  const asked = fl.requests[0];
+  const toAdd = fl.recent?.find((f) => f.tie !== 'friend' && f.tie !== 'sent' && f.tie !== 'asked' && !f.declined);
+  const pal = [...fl.friends].filter((f) => f.online).sort((a, b) => Number(!!b.fav) - Number(!!a.fav))[0];
+  const needFriend = nextStep?.id === 'add' || (nextStep?.id === 'together' && fl.friends.length === 0);
+  const stepKind =
+    nextStep?.id === 'first'
+      ? 'pick'
+      : nextStep?.id === 'meet'
+        ? 'match'
+        : needFriend
+          ? asked
+            ? 'accept'
+            : toAdd
+              ? 'recent'
+              : fl.sent.length > 0
+                ? 'meanwhile'
+                : 'name'
+          : pal
+            ? 'pal'
+            : 'table';
+  const stepLabel = {
+    pick: 'Pick a game',
+    match: 'Find someone to play with',
+    accept: 'Accept friend request',
+    recent: `Add ${toAdd?.name ?? ''}`,
+    meanwhile: 'Play with someone new',
+    name: 'Add a friend',
+    pal: `Play with ${pal?.name ?? ''}`,
+    table: 'Open a table for a friend',
+  }[stepKind];
+  const stepNeedsNet = stepKind === 'match' || stepKind === 'meanwhile' || stepKind === 'table';
+  // Accepting finishes "Add a friend", but not "Play with a friend".
+  const onAccept = nextStep?.id === 'add' ? 'This step is done when they accept.' : 'When they accept, play a game together.';
+  const stepHint = {
+    pick: '',
+    match: 'A game against the computer does not count for this one.',
+    accept: `${asked?.name ?? ''} wants to be friends.`,
+    recent: `You played with ${toAdd?.name ?? ''}. ${onAccept}`,
+    meanwhile: `Waiting for ${fl.sent[0]?.name ?? 'them'} to accept your request.`,
+    name: `Add someone by their username. ${onAccept}`,
+    pal: `${pal?.name ?? ''} is online.`,
+    table: 'No friend is online right now. Open a table and share its code.',
+  }[stepKind];
+  const stepGo = () => {
+    setMissionsOpen(false);
+    if (stepKind === 'pick') return setTab('games');
+    if (stepKind === 'match' || stepKind === 'meanwhile') return conn.send({ t: 'match', game: 'vibe' });
+    if (stepKind === 'accept' && asked) return void friendAct('add', asked.id);
+    if (stepKind === 'recent' && toAdd) return setRec(toAdd);
+    if (stepKind === 'pal' && pal) return setFriend(pal);
+    if (stepKind === 'table') return create('vibe');
+    setTab('friends');
+    setAddOpen(true);
+  };
   const addRecent = (f: Friend) =>
     api<FriendList>('/api/friends/add', { name: f.name }, token)
       .then((l) => {
         setFl(l);
-        setRec(null);
-        notify(l.friends.some((x) => x.id === f.id) ? 'You are now friends' : 'Friend request sent');
+        stepPaid(l, l.friends.some((x) => x.id === f.id) ? 'You are now friends' : 'Friend request sent');
       })
       .catch((e) => notify(e.message));
   const [addName, setAddName] = useState('');
@@ -148,6 +319,24 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   const closeFriend = () => {
     setFriend(null);
     setRemoveAsk(false);
+    setBlocking(false);
+  };
+  const closeRec = () => {
+    setRec(null);
+    setBlocking(false);
+  };
+  const closeAsker = () => {
+    setAsker(null);
+    setBlocking(false);
+  };
+  const block = (who: Friend, reason: string) => {
+    onBlocked(who.id); // at once: an invite of theirs may be waiting behind this pop-up
+    return api('/api/block', { id: who.id, reason }, token)
+      .then(() => {
+        notify(reason ? `${who.name} blocked and reported` : `${who.name} blocked`);
+        loadFriends();
+      })
+      .catch((e) => notify(e.message));
   };
   const addByName = () =>
     api<FriendList>('/api/friends/add', { name: addName.trim() }, token)
@@ -156,7 +345,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
         setFl(l);
         setAddOpen(false);
         setAddName('');
-        notify(now ? 'You are now friends' : 'Friend request sent');
+        stepPaid(l, now ? 'You are now friends' : 'Friend request sent');
       })
       .catch((e) => setAddErr(e.message));
 
@@ -173,7 +362,6 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
   const gameOf = (id: string) => games.find((g) => g.id === id);
   const tintOf = (id: string) => SEAT[Math.max(0, games.findIndex((g) => g.id === id)) % SEAT.length];
   const artOf = (id: string) => ART[Math.max(0, games.findIndex((g) => g.id === id)) % ART.length];
-  const create = (game?: string) => conn.send({ t: 'create', name: `${user.name}'s table`, game });
   const join = () => {
     conn.send({ t: 'join', room: code });
     setJoinOpen(false);
@@ -248,7 +436,8 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
           const on = tab === t.id;
           return (
             <Tap key={t.id} style={s.tab} onPress={() => setTab(t.id)} accessibilityRole="tab" accessibilityState={{ selected: on }}>
-              <View style={[s.tabIcon, on && { backgroundColor: ART[0] }]}>
+              {/* Drawn anew when picked: updated in place, the pill lost its round corners on Android. */}
+              <View key={String(on)} style={[s.tabIcon, on && { backgroundColor: ART[0] }]}>
                 <Icon name={on ? t.on : t.icon} size={24} color={on ? ON_ART : C.dim} />
                 {t.id === 'tables' && joinable.length > 0 && <View style={s.badge} />}
                 {t.id === 'friends' && fl.requests.length > 0 && <View style={[s.badge, { backgroundColor: C.accent }]} />}
@@ -281,7 +470,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               </View>
               <Text style={[ui.h1, { color: ON_ART }]}>Make a new friend</Text>
               <Text style={[ui.dim, { marginBottom: 16, color: ON_ART_DIM }]}>
-                Get matched one-on-one for a quick game and a voice chat. The game breaks the ice for you.
+                Play a quick game with someone new. The game breaks the ice, and voice is there if you both want it.
               </Text>
               <Btn big label="Find someone to play with" onPress={() => conn.send({ t: 'match', game: 'vibe' })} disabled={!online} />
             </View>
@@ -290,7 +479,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               <View style={{ flex: 1, gap: 2 }}>
                 <Text style={ui.h2}>{user.streak ? `${user.streak} day streak` : 'No streak yet'}</Text>
                 <Text style={ui.dim}>
-                  {user.today ? 'Done for today. Come back tomorrow.' : user.streak ? 'Play today to keep it going' : 'Play one game to start it'}
+                  {user.today ? 'Played today' : user.streak ? 'Play today to keep it going' : 'Play one game to start it'}
                 </Text>
               </View>
               <View style={s.levelBox}>
@@ -328,26 +517,42 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               <Tap
                 onPress={() => setMissionsOpen(true)}
                 accessibilityRole="button"
-                accessibilityLabel={`Today's missions. ${missionsDone} of ${missions.length} done`}
+                accessibilityLabel={
+                  starting
+                    ? `Getting started. ${missionsDone} of ${missions.length} done. Next: ${nextStep?.text ?? ''}`
+                    : `Today's missions. ${missionsDone} of ${missions.length} done`
+                }
                 style={({ pressed }) => [s.progressRow, pressed && s.pressed]}>
-                <IconTile fill icon="target" tint={ART[0]} size={44} />
+                <IconTile fill icon={starting ? 'stairs-up' : 'target'} tint={ART[0]} size={44} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={ui.h2}>Today's missions</Text>
+                  <Text style={ui.h2}>{starting ? 'Getting started' : "Today's missions"}</Text>
                   <Text style={ui.dim}>
-                    {missionsDone === missions.length ? 'All done. New ones tomorrow.' : `${missionsDone} of ${missions.length} done`}
+                    {starting
+                      ? `Next: ${nextStep?.text ?? ''}`
+                      : missionsDone === missions.length
+                        ? 'All done. New ones tomorrow.'
+                        : `${missionsDone} of ${missions.length} done`}
                   </Text>
                 </View>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {missions.map((m) => (
-                    <View key={m.id} style={[s.mDot, m.done && { backgroundColor: C.accent, borderColor: C.accent }]}>
-                      {m.done && <Icon name="check" size={12} color={C.onAccent} />}
-                    </View>
-                  ))}
-                </View>
+                {starting ? (
+                  <View style={s.stepPill}>
+                    <Text style={s.stepPillText}>
+                      {missionsDone} of {missions.length}
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={{ flexDirection: 'row', gap: 6 }}>
+                    {missions.map((m) => (
+                      <View key={m.id} style={[s.mDot, m.done && { backgroundColor: C.accent, borderColor: C.accent }]}>
+                        {m.done && <Icon name="check" size={12} color={C.onAccent} />}
+                      </View>
+                    ))}
+                  </View>
+                )}
               </Tap>
             )}
 
-            {friendsReady && fl.friends.length < 3 && (
+            {friendsReady && missionsReady && !starting && fl.friends.length < 3 && (
               <Tap
                 onPress={() => {
                   setTab('friends');
@@ -392,7 +597,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                         {f.name}
                       </Text>
                       <Text style={s.onState}>
-                        {f.tie === 'friend' ? (f.online ? 'Invite' : 'Friend') : f.tie === 'sent' ? 'Request sent' : f.tie === 'asked' ? 'Wants to be friends' : 'Add friend'}
+                        {f.tie === 'friend' ? (f.online || f.reach ? 'Invite' : 'Friend') : f.tie === 'sent' ? 'Request sent' : f.tie === 'asked' ? 'Wants to be friends' : 'Add friend'}
                       </Text>
                     </Tap>
                   ))}
@@ -455,11 +660,17 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
             {fl.requests.map((f) => (
               <View key={f.id} style={s.listRow}>
                 <Avatar name={f.name} color={colorOf(f.id)} size={44} />
-                <Text style={[ui.h2, { flex: 1 }]} numberOfLines={1}>
-                  {f.name}
-                </Text>
-                <Btn small label="Accept" onPress={() => friendAct('add', f.id)} />
-                <Btn small kind="ghost" label="✕" onPress={() => friendAct('remove', f.id)} />
+                {/* Who is asking must be readable in full: two lines if need be. */}
+                {/* In a View of its own: on the web a long name would not shrink otherwise. */}
+                <View style={{ flex: 1 }}>
+                  <Text style={ui.h2} numberOfLines={2}>
+                    {f.name}
+                  </Text>
+                </View>
+                <Btn small label="Accept" icon={tight ? 'check-bold' : undefined} style={tight && s.iconBtn} onPress={() => friendAct('add', f.id)} />
+                <Tap onPress={() => setAsker(f)} hitSlop={8} style={s.rowMenu} accessibilityRole="button" accessibilityLabel={`${f.name}: decline or block`}>
+                  <Icon name="dots-vertical" size={22} color={C.dim} />
+                </Tap>
               </View>
             ))}
             {fl.sent.length > 0 && <Text style={[ui.caption, s.section]}>Waiting for them to accept</Text>}
@@ -467,7 +678,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               <View key={f.id} style={s.listRow}>
                 <Avatar name={f.name} color={colorOf(f.id)} size={44} />
                 <View style={{ flex: 1 }}>
-                  <Text style={ui.h2} numberOfLines={1}>
+                  <Text style={ui.h2} numberOfLines={2}>
                     {f.name}
                   </Text>
                   <Text style={ui.dim}>Request sent</Text>
@@ -489,33 +700,43 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
             {[...fl.friends]
               .sort((a, b) => Number(!!b.fav) - Number(!!a.fav) || Number(b.online) - Number(a.online))
               .map((f) => (
-                <Tap key={f.id} onPress={() => setFriend(f)} accessibilityRole="button" accessibilityLabel={`${f.name}. Open friend menu`} style={({ pressed }) => [s.listRow, pressed && s.pressed]}>
-                  <View>
-                    <Avatar name={f.name} color={colorOf(f.id)} size={44} />
-                    {f.online && <View style={s.onDot} />}
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Text style={[ui.h2, { flexShrink: 1 }]} numberOfLines={1}>
-                        {f.name}
-                      </Text>
-                      {f.fav && <Icon name="star" size={16} color={C.accent} />}
-                      {!!f.streak && (
-                        <View style={s.fstreak} accessibilityLabel={`${f.streak} day streak together`}>
-                          <Icon name="fire" size={13} color={C.onAccent} />
-                          <Text style={s.fstreakText}>{f.streak}</Text>
+                // The row is not itself a button: it holds buttons of its own.
+                <View key={f.id} style={s.listRow}>
+                  <Tap onPress={() => setFriend(f)} accessibilityRole="button" accessibilityLabel={`${f.name}. Open friend menu`} style={({ pressed }) => [s.rowMain, pressed && { opacity: 0.7 }]}>
+                    <View>
+                      <Avatar name={f.name} color={colorOf(f.id)} size={44} />
+                      {f.online && <View style={s.onDot} />}
+                      {f.fav && (
+                        <View style={s.favBadge}>
+                          <Icon name="star" size={12} color={C.accent} />
                         </View>
                       )}
                     </View>
-                    <Text style={[ui.dim, f.online && { color: C.good }]}>
-                      {f.room ? 'At a table' : f.online ? 'Online' : 'Offline'}
-                      {!!f.streak && !f.today ? ' · play today to keep your streak' : ''}
-                    </Text>
-                  </View>
-                  {!!f.room && <Btn small kind="ghost" label="Join" disabled={!online} onPress={() => conn.send({ t: 'join', room: f.room })} />}
-                  {f.online && !f.room && <Btn small kind="ghost" label="Invite" disabled={!online} onPress={() => conn.send({ t: 'invite', to: f.id })} />}
-                  <Icon name="dots-vertical" size={22} color={C.mute} />
-                </Tap>
+                    {/* The name has a line to itself: beside the row's buttons a narrow phone has little else to give it. A long one takes two. */}
+                    <View style={{ flex: 1 }}>
+                      <Text style={ui.h2} numberOfLines={2}>
+                        {f.name}
+                      </Text>
+                      <View style={s.statusLine}>
+                        {!!f.streak && (
+                          <View style={s.fstreak} accessibilityLabel={`${f.streak} day streak together`}>
+                            <Icon name="fire" size={13} color={C.onAccent} />
+                            <Text style={s.fstreakText}>{f.streak}</Text>
+                          </View>
+                        )}
+                        <Text style={[ui.dim, { flexShrink: 1 }, f.online && { color: C.good }]}>
+                          {f.room ? 'At a table' : f.online ? 'Online' : 'Offline'}
+                          {!!f.streak && !f.today ? ' · play today' : ''}
+                        </Text>
+                      </View>
+                    </View>
+                  </Tap>
+                  {!!f.room && <Btn small kind="ghost" label="Join" icon={tight ? 'login' : undefined} style={tight && s.iconBtn} disabled={!online} onPress={() => conn.send({ t: 'join', room: f.room })} />}
+                  {(f.online || f.reach) && !f.room && <Btn small kind="ghost" label="Invite" icon={tight ? 'send' : undefined} style={tight && s.iconBtn} disabled={!online} onPress={() => conn.send({ t: 'invite', to: f.id })} />}
+                  <Tap onPress={() => setFriend(f)} hitSlop={8} style={s.rowMenu} accessibilityRole="button" accessibilityLabel={`${f.name}: more`}>
+                    <Icon name="dots-vertical" size={22} color={C.mute} />
+                  </Tap>
+                </View>
               ))}
           </>
         )}
@@ -604,7 +825,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
             <View style={s.stats}>
               <View style={[s.stat, { backgroundColor: ART[1] }]}>
                 <Text style={s.statNum}>{user.played}</Text>
-                <Text style={[ui.caption, { color: ON_ART_DIM }]}>Games</Text>
+                <Text style={[ui.caption, { color: ON_ART_DIM }]}>With people</Text>
               </View>
               <View style={[s.stat, { backgroundColor: ART[4] }]}>
                 <Text style={s.statNum}>{user.wins}</Text>
@@ -660,7 +881,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                   <Text style={s.leaderName} numberOfLines={1}>
                     {u.id === user.id ? 'You' : u.name}
                   </Text>
-                  <Text style={s.wins}>{u.wins} wins</Text>
+                  <Text style={s.wins}>{u.wins} {u.wins === 1 ? 'win' : 'wins'}</Text>
                 </View>
               ))}
             </View>
@@ -676,16 +897,16 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 <Icon name="chevron-right" size={22} color={C.mute} />
               </Tap>
             )}
-            {push !== 'unavailable' && (
-              <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={togglePush}>
-                <IconTile fill icon={push === 'on' ? 'bell' : 'bell-off'} tint={ART[1]} size={40} />
-                <View style={{ flex: 1 }}>
-                  <Text style={ui.h2}>Notifications</Text>
-                  <Text style={ui.dim}>{push === 'on' ? 'On: friend requests and invites to play' : 'Off: turn on to hear from friends'}</Text>
-                </View>
-                <Text style={s.nudgeAct}>{push === 'on' ? 'Turn off' : 'Turn on'}</Text>
-              </Tap>
-            )}
+            <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={openPrefs}>
+              <IconTile fill icon={prefs?.hidden ? 'eye-off' : 'bell'} tint={ART[1]} size={40} />
+              <View style={{ flex: 1 }}>
+                <Text style={ui.h2}>Notifications and privacy</Text>
+                <Text style={ui.dim}>
+                  {prefs?.hidden ? 'You appear offline to friends' : push === 'off' ? 'Notifications are off' : 'Who can see and reach you'}
+                </Text>
+              </View>
+              <Icon name="chevron-right" size={22} color={C.mute} />
+            </Tap>
             <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={openBlocked}>
               <IconTile fill icon="account-cancel" tint={ART[0]} size={40} />
               <View style={{ flex: 1 }}>
@@ -703,6 +924,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
               <Icon name="chevron-right" size={22} color={C.mute} />
             </Tap>
             <Btn kind="danger" label="Log out" onPress={() => setLogoutAsk(true)} />
+            <Btn kind="text" label="Delete account" onPress={() => setDeleteAsk(true)} />
           </>
         )}
         </TabFade>
@@ -718,11 +940,21 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
       </View>
       {!L.wide && tabsEl}
 
-      <Sheet visible={missionsOpen} onClose={() => setMissionsOpen(false)}>
-        <Text style={ui.h1}>Today's missions</Text>
-        <Text style={ui.dim}>Each one pays XP once. New missions every day.</Text>
+      <Sheet
+        visible={missionsOpen}
+        onClose={() => setMissionsOpen(false)}
+        footer={
+          <>
+            {starting && !!nextStep && <Btn big label={stepLabel} onPress={stepGo} disabled={stepNeedsNet && !online} />}
+            <SheetClose onPress={() => setMissionsOpen(false)} />
+          </>
+        }>
+        <Text style={ui.h1}>{starting ? 'Getting started' : "Today's missions"}</Text>
+        <Text style={ui.dim}>
+          {starting ? 'Four steps to your first friend. Each pays XP once. No time limit.' : 'Each one pays XP once. New missions every day.'}
+        </Text>
         {missions.map((m) => (
-          <View key={m.id} style={s.mRow}>
+          <View key={m.id} style={[s.mRow, starting && m === nextStep && s.mRowNext]}>
             <Icon name={m.done ? 'check-circle' : 'circle-outline'} size={26} color={m.done ? C.accent : C.mute} />
             <View style={{ flex: 1 }}>
               <Text style={[ui.h2, m.done && { color: C.dim }]}>{m.text}</Text>
@@ -731,16 +963,60 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                   {m.have} of {m.goal}
                 </Text>
               )}
+              {starting && m === nextStep && !!stepHint && <Text style={ui.dim}>{stepHint}</Text>}
             </View>
-            <View style={[s.mXp, m.done && { backgroundColor: C.hi }]}>
-              <Text style={[s.mXpText, m.done && { color: C.dim }]}>{m.done ? 'Earned' : `+${m.xp} XP`}</Text>
-            </View>
+            {m.done ? (
+              <Text style={s.mEarned}>Earned</Text>
+            ) : (
+              <View style={s.mXp}>
+                <Text style={s.mXpText}>+{m.xp} XP</Text>
+              </View>
+            )}
           </View>
         ))}
-        <Btn kind="text" label="Close" onPress={() => setMissionsOpen(false)} />
       </Sheet>
-      <Sheet visible={!!rec} onClose={() => setRec(null)}>
-        {rec && (
+      <Sheet visible={!!asker} onClose={closeAsker}>
+        {asker && !blocking && (
+          <>
+            <View style={{ alignItems: 'center', gap: 6 }}>
+              <Avatar name={asker.name} color={colorOf(asker.id)} size={64} />
+              <Text style={ui.h1}>{asker.name}</Text>
+              <Text style={[ui.dim, { textAlign: 'center' }]}>Wants to be friends</Text>
+            </View>
+            <Btn
+              big
+              label="Accept friend request"
+              onPress={() => {
+                friendAct('add', asker.id);
+                closeAsker();
+              }}
+            />
+            <Btn
+              kind="ghost"
+              label="Decline"
+              onPress={() => {
+                friendAct('remove', asker.id);
+                closeAsker();
+              }}
+            />
+            <Btn kind="text" label="Block or report" onPress={() => setBlocking(true)} />
+            <SheetClose onPress={closeAsker} />
+          </>
+        )}
+        {asker && blocking && (
+          <BlockAsk
+            name={asker.name}
+            note="You will not be matched or seated with them again, and they cannot send you friend requests."
+            onBlock={(reason) => {
+              block(asker, reason);
+              closeAsker();
+            }}
+            onCancel={() => setBlocking(false)}
+          />
+        )}
+      </Sheet>
+      <Sheet visible={!!rec} onClose={closeRec}>
+        {rec && !blocking && (
           <>
             <View style={{ alignItems: 'center', gap: 6 }}>
               <Avatar name={rec.name} color={colorOf(rec.id)} size={64} />
@@ -751,13 +1027,25 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                   : 'You played together. Friends can invite each other to a table any time.'}
               </Text>
             </View>
-            {rec.tie !== 'sent' && <Btn big label={rec.tie === 'asked' ? 'Accept friend request' : 'Add as a friend'} onPress={() => addRecent(rec)} />}
-            <Btn kind="text" label="Close" onPress={() => setRec(null)} />
+            {rec.tie !== 'sent' && <Btn big label={rec.tie === 'asked' ? 'Accept friend request' : 'Add as a friend'} onPress={() => { addRecent(rec); closeRec(); }} />}
+            <Btn kind="text" label="Block or report" onPress={() => setBlocking(true)} />
+            <SheetClose onPress={closeRec} />
           </>
+        )}
+        {rec && blocking && (
+          <BlockAsk
+            name={rec.name}
+            note="You will not be matched or seated with them again, and they cannot send you friend requests."
+            onBlock={(reason) => {
+              block(rec, reason);
+              closeRec();
+            }}
+            onCancel={() => setBlocking(false)}
+          />
         )}
       </Sheet>
       <Sheet visible={!!friend} onClose={closeFriend}>
-        {friend && !removeAsk && (
+        {friend && !removeAsk && !blocking && (
           <>
             <View style={{ alignItems: 'center', gap: 6 }}>
               <Avatar name={friend.name} color={colorOf(friend.id)} size={64} />
@@ -767,7 +1055,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 <Icon name="fire" size={20} color={friend.streak ? C.accent : C.mute} />
                 <Text style={[ui.dim, { flex: 1 }]}>
                   {friend.streak
-                    ? `${friend.streak} day streak together. ${friend.today ? 'Done for today.' : 'Play a game today to keep it.'}`
+                    ? `${friend.streak} day streak together. ${friend.today ? 'Played today.' : 'Play a game today to keep it.'}`
                     : 'Play a game together to start a streak.'}
                 </Text>
               </View>
@@ -783,7 +1071,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 }}
               />
             )}
-            {friend.online && !friend.room && (
+            {(friend.online || friend.reach) && !friend.room && (
               <Btn
                 big
                 label="Invite to play"
@@ -794,7 +1082,11 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 }}
               />
             )}
-            {!friend.online && <Text style={[ui.dim, { textAlign: 'center' }]}>You can invite them when they are online.</Text>}
+            {!friend.online && (
+              <Text style={[ui.dim, { textAlign: 'center' }]}>
+                {friend.reach ? 'They are away, so they may not see it straight away.' : 'You can invite them when they are online.'}
+              </Text>
+            )}
             <Btn
               kind="ghost"
               label={friend.fav ? 'Remove from favourites' : 'Add to favourites'}
@@ -802,14 +1094,28 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 api<FriendList>('/api/friends/fav', { id: friend.id, on: !friend.fav }, token)
                   .then((l) => {
                     setFl(l);
-                    setFriend(l.friends.find((f) => f.id === friend.id) ?? null);
+                    // Refresh whoever is open now. A slow reply must not put another
+                    // person under a Block question, or reopen a closed menu.
+                    setFriend((cur) => cur && (l.friends.find((f) => f.id === cur.id) ?? cur));
                   })
                   .catch((e) => notify(e.message))
               }
             />
             <Btn kind="danger" label="Remove friend" onPress={() => setRemoveAsk(true)} />
-            <Btn kind="text" label="Close" onPress={closeFriend} />
+            <Btn kind="text" label="Block or report" onPress={() => setBlocking(true)} />
+            <SheetClose onPress={closeFriend} />
           </>
+        )}
+        {friend && blocking && (
+          <BlockAsk
+            name={friend.name}
+            note="You will stop being friends, will not be matched or seated with them again, and they cannot send you friend requests."
+            onBlock={(reason) => {
+              block(friend, reason);
+              closeFriend();
+            }}
+            onCancel={() => setBlocking(false)}
+          />
         )}
         {friend && removeAsk && (
           <>
@@ -894,6 +1200,10 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
         <Btn kind="text" label="Stay" onPress={() => setLogoutAsk(false)} />
       </Sheet>
 
+      <Sheet visible={deleteAsk} onClose={() => !deleting.current && setDeleteAsk(false)}>
+        {deleteAsk && <DeleteAccount user={user} token={token} onDeleted={onDeleted} onCancel={() => setDeleteAsk(false)} onBusy={(b) => (deleting.current = b)} />}
+      </Sheet>
+
       <Sheet visible={pwOpen} onClose={() => setPwOpen(false)}>
         <Text style={ui.h1}>Change password</Text>
         <Text style={ui.dim}>Leave the first box empty if you signed up with Google or Apple and never set one.</Text>
@@ -927,6 +1237,27 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
         <Btn kind="text" label="Cancel" onPress={() => setPwOpen(false)} />
       </Sheet>
 
+      <Sheet visible={prefsOpen} onClose={() => setPrefsOpen(false)}>
+        <Text style={ui.h1}>Notifications and privacy</Text>
+        {!!prefsErr && <Text style={{ color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 }}>{prefsErr}</Text>}
+        {!prefs && !prefsErr && <Text style={ui.dim}>Loading…</Text>}
+        {prefs && (
+          <ToggleRow title="Appear offline" note="Friends see you as offline. Your games still count on the weekly board." on={prefs.hidden} onPress={() => choose({ hidden: !prefs.hidden })} />
+        )}
+        {push === 'unavailable' ? (
+          <Text style={ui.dim}>Notifications come to the phone app.</Text>
+        ) : (
+          <ToggleRow title="Notifications" note={pushNote || 'On this phone'} on={push === 'on'} disabled={pushBusy} onPress={togglePush} />
+        )}
+        {push === 'on' && prefs && (
+          <>
+            <ToggleRow title="Invites to play" note="A friend asks you to join" on={prefs.invites} onPress={() => choose({ invites: !prefs.invites })} />
+            <ToggleRow title="Friend requests" note="New ones, and yours accepted" on={prefs.friends} onPress={() => choose({ friends: !prefs.friends })} />
+            <ToggleRow title="Quiet at night" note="Nothing from 11 pm to 8 am" on={prefs.quiet} onPress={() => choose({ quiet: !prefs.quiet })} />
+          </>
+        )}
+        <SheetClose onPress={() => setPrefsOpen(false)} />
+      </Sheet>
       <Sheet visible={blockedOpen} onClose={() => setBlockedOpen(false)}>
         <Text style={ui.h1}>Blocked players</Text>
         {blocked.length === 0 && (
@@ -941,7 +1272,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
             <Btn small kind="ghost" label="Unblock" onPress={() => unblock(f.id)} />
           </View>
         ))}
-        <Btn kind="text" label="Close" onPress={() => setBlockedOpen(false)} />
+        <SheetClose onPress={() => setBlockedOpen(false)} />
       </Sheet>
 
       <Sheet visible={addOpen} onClose={() => setAddOpen(false)}>
@@ -1004,13 +1335,13 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                 setPicked(null);
               }}
             />
-            {fl.friends.some((f) => f.online && !f.room) && (
+            {fl.friends.some((f) => (f.online || f.reach) && !f.room) && (
               <>
                 <Text style={ui.caption}>Invite a friend to this game</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16 }}>
                   {fl.friends
-                    .filter((f) => f.online && !f.room)
-                    .sort((a, b) => Number(!!b.fav) - Number(!!a.fav))
+                    .filter((f) => (f.online || f.reach) && !f.room)
+                    .sort((a, b) => Number(b.online) - Number(a.online) || Number(!!b.fav) - Number(!!a.fav))
                     .map((f) => (
                       <Tap
                         key={f.id}
@@ -1024,6 +1355,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                         }}>
                         <View>
                           <Avatar name={f.name} color={colorOf(f.id)} size={52} />
+                          {f.online && <View style={s.onDot} />}
                           {f.fav && (
                             <View style={s.favBadge}>
                               <Icon name="star" size={12} color={C.accent} />
@@ -1033,6 +1365,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onRe
                         <Text style={s.onName} numberOfLines={1}>
                           {f.name}
                         </Text>
+                        <Text style={[s.onState, !f.online && { color: C.mute }]}>{f.online ? 'Online' : 'Offline'}</Text>
                       </Tap>
                     ))}
                 </ScrollView>
@@ -1108,6 +1441,8 @@ const s = StyleSheet.create({
   artMark: { position: 'absolute', right: -24, bottom: -28 },
   heroIcon: { width: 52, height: 52, borderRadius: 16, backgroundColor: 'rgba(255,255,255,0.22)', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
   section: { marginTop: 16 },
+  rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  rowMenu: { minWidth: 40, minHeight: 40, alignItems: 'center', justifyContent: 'center' },
   listRow: {
     flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, borderWidth: 1,
     borderColor: C.line,
@@ -1162,14 +1497,21 @@ const s = StyleSheet.create({
   railLabel: { flex: 1, color: C.dim, fontSize: 16, fontWeight: '700' },
   railDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: C.good },
   tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2, minHeight: 52 },
-  onFriend: { width: 88, alignItems: 'center', gap: 2 },
-  onName: { color: C.text, fontSize: 14, fontWeight: '700', maxWidth: 88, marginTop: 4 },
+  onFriend: { width: 96, alignItems: 'center', gap: 2 },
+  onName: { color: C.text, fontSize: 14, fontWeight: '700', maxWidth: 96, marginTop: 4 },
   mDot: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: C.lineHi, alignItems: 'center', justifyContent: 'center' },
-  mRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.cardHi, borderRadius: 14, padding: 12 },
-  mXp: { backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
-  mXpText: { color: C.onAccent, fontSize: 12, fontWeight: '900' },
+  mRow: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.cardHi, borderRadius: 14, padding: 12, borderWidth: 1, borderColor: 'transparent' },
+  mRowNext: { borderColor: C.violet },
+  stepPill: { backgroundColor: C.hi, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  stepPillText: { color: C.text, fontSize: 12, fontWeight: '900' },
+  // Yellow is kept for what has been earned; an offer stays neutral.
+  mXp: { backgroundColor: C.hi, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 4 },
+  mXpText: { color: C.text, fontSize: 12, fontWeight: '900' },
+  mEarned: { color: C.accent, fontSize: 12, fontWeight: '900', paddingHorizontal: 4 },
   fstreak: { flexDirection: 'row', alignItems: 'center', gap: 2, backgroundColor: C.accent, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2 },
   fstreakText: { color: C.onAccent, fontSize: 12, fontWeight: '900' },
+  iconBtn: { width: 40, paddingHorizontal: 0 },
+  statusLine: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', columnGap: 6 },
   fstreakBox: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'stretch', backgroundColor: C.cardHi, borderRadius: 12, padding: 12, marginTop: 8 },
   onState: { color: C.good, fontSize: 12, fontWeight: '600' },
   favBadge: { position: 'absolute', right: -4, top: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },

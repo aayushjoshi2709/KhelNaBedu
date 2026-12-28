@@ -51,8 +51,12 @@ k3s kubectl -n khelnabedu rollout restart deployment/server
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASS` | Sign-up and password-reset codes by email. Without `SMTP_HOST` the codes only go to the backend's log. |
 | `GOOGLE_CLIENT_IDS` | Continue with Google (comma-separated list of every client id you use) |
 | `APPLE_CLIENT_IDS` | Continue with Apple |
+| `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Deleting an account also withdraws its Sign in with Apple access (`APPLE_PRIVATE_KEY` is the text of the .p8 key) |
+| `DELETED_KEEP_DAYS` | Days a deleted account's username, email, join date, Google or Apple sign-in id and the reports about it are kept (default 180, `0` keeps nothing). India's IT Rules 2021, rule 3(1)(h), ask intermediaries to keep registration details for 180 days, so take legal advice before setting it lower |
 | `TURN_URL`, `TURN_USER`, `TURN_PASS` | Voice relay; already set by `bootstrap.sh` |
 | `PUSH_URL` | Set to `off` to send no push notifications |
+
+The account deletion page that the store listings link to is `https://<your host>/delete-account`.
 
 The web app's Google button also needs the web client id when it is built. Add
 it on GitHub as a repository **variable** (Settings > Secrets and variables >
@@ -72,6 +76,20 @@ k3s kubectl -n khelnabedu get pods
 k3s kubectl -n khelnabedu logs deployment/server --tail=100
 k3s kubectl -n khelnabedu scale deployment/server --replicas=3
 ```
+
+## Who comes back
+
+`deploy/pairs.sql` counts, week by week, the pairs who played together again
+within a week of first playing. A week shows up two weeks after it starts, once
+all its pairs have had their seven days. From a checkout of this repository:
+
+```bash
+ssh root@<your host> 'k3s kubectl -n khelnabedu exec -i statefulset/postgres -- psql -U gameroom -d gameroom' < deploy/pairs.sql
+```
+
+The record behind it (which two accounts finished games together on which day,
+how many, and whether they were friends then) is kept 180 days and goes with
+either account. A privacy policy has to mention it.
 
 ## Limits of this setup
 

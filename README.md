@@ -144,7 +144,15 @@ A player's card at the table has "Block or report" (`server/internal/api/blocks.
 tables `blocks` and `reports`). A blocked pair is never seated or matched
 together and cannot send friend requests; blocking also ends a friendship.
 Reports are only stored: there is no moderator screen yet, so someone has to
-read the `reports` table.
+read the `reports` table, and `deleted_accounts.reports` for accounts that have
+since been deleted.
+
+## Deleting accounts
+
+Players delete their own account under Me, on the confirm-email screen or at
+`/delete-account`. There is no command for deleting one on someone's behalf.
+Do not delete the `users` row by hand: that keeps no 180-day record and takes
+the reports about the account with it.
 
 ## Server layout
 

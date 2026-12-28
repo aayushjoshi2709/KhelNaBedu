@@ -1,6 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 import { AD_UNITS } from './config';
 import { C } from './theme';
+import { holdPopups } from './ui';
 import {
   PlaceholderBanner,
   PlaceholderInterstitialHost,
@@ -12,9 +13,17 @@ import {
 // or release build; in Expo Go it is missing and placeholders are used.
 // Until your own ad unit ids are configured, Google's test units are served.
 let gma: any = null;
+let started: Promise<unknown> = Promise.resolve();
 try {
   gma = require('react-native-google-mobile-ads');
-  gma.default().initialize();
+  const ads = gma.default();
+  // Nothing rated above "teen" (which leaves out gambling and adult ads):
+  // the app does not ask anyone's age.
+  started = ads
+    .setRequestConfiguration({ maxAdContentRating: gma.MaxAdContentRating.T })
+    .catch(() => {})
+    .then(() => ads.initialize())
+    .catch(() => {});
 } catch {
   gma = null;
 }
@@ -27,23 +36,40 @@ function preload() {
   ad.addAdEventListener(gma.AdEventType.LOADED, () => (ready = ad));
   ad.load();
 }
-preload();
+started.then(preload);
 
-// Shows a full-screen ad if one has loaded; resolves when it is dismissed.
-export function showInterstitial(): Promise<void> {
-  if (!gma) return requestPlaceholderInterstitial();
-  if (!ready) return Promise.resolve();
-  const ad = ready;
-  ready = null;
+// Shows a loaded full-screen ad and resolves once it is gone, however that
+// happens. Pop-ups that open by themselves wait for it (see holdPopups).
+// onShow runs as the ad is about to open; not at all if there is no ad.
+function present(ad: any, reload: () => void, onShow?: () => void): Promise<void> {
   return new Promise((done) => {
+    const release = holdPopups();
+    onShow?.();
+    let finished = false;
     const finish = () => {
-      preload();
+      if (finished) return;
+      finished = true;
+      release();
+      reload();
       done();
     };
     ad.addAdEventListener(gma.AdEventType.CLOSED, finish);
     ad.addAdEventListener(gma.AdEventType.ERROR, finish);
-    ad.show();
+    try {
+      ad.show()?.catch(finish); // an ad that cannot open must not hold pop-ups back
+    } catch {
+      finish();
+    }
   });
+}
+
+// Shows a full-screen ad if one has loaded; resolves when it is dismissed.
+export function showInterstitial(onShow?: () => void): Promise<void> {
+  if (!gma) return requestPlaceholderInterstitial(onShow);
+  if (!ready) return Promise.resolve();
+  const ad = ready;
+  ready = null;
+  return present(ad, preload, onShow);
 }
 
 // The long ad is a Google "rewarded interstitial": a full-screen video of up
@@ -59,22 +85,14 @@ function preloadLong() {
   ad.addAdEventListener(gma.RewardedAdEventType.LOADED, () => (readyLong = ad));
   ad.load();
 }
-preloadLong();
+started.then(preloadLong);
 
-export function showLongAd(): Promise<void> {
-  if (!gma) return requestPlaceholderLongAd();
-  if (!readyLong) return showInterstitial(); // nothing loaded: fall back to the short ad
+export function showLongAd(onShow?: () => void): Promise<void> {
+  if (!gma) return requestPlaceholderLongAd(onShow);
+  if (!readyLong) return showInterstitial(onShow); // nothing loaded: fall back to the short ad
   const ad = readyLong;
   readyLong = null;
-  return new Promise((done) => {
-    const finish = () => {
-      preloadLong();
-      done();
-    };
-    ad.addAdEventListener(gma.AdEventType.CLOSED, finish);
-    ad.addAdEventListener(gma.AdEventType.ERROR, finish);
-    ad.show();
-  });
+  return present(ad, preloadLong, onShow);
 }
 
 export function Banner({ onRemoveAds }: { onRemoveAds: () => void }) {

@@ -3,6 +3,7 @@ package realtime
 import (
 	"encoding/json"
 	"gameroom/server/internal/games"
+	"slices"
 	"strings"
 	"time"
 )
@@ -14,6 +15,9 @@ const (
 	// How long a dropped player keeps their seat. Covers flaky mobile networks
 	// and clients moving to another server when one is scaled down.
 	awayGrace = 20 * time.Second
+	// How long someone keeps it who asked a friend who was away: that friend
+	// may take a few minutes to open the app.
+	inviteGrace = 3 * time.Minute
 )
 
 // userErr is an error whose text is safe and useful to show the player.
@@ -28,6 +32,9 @@ type ChatMsg struct {
 	Name string `json:"name"`
 	Text string `json:"text"`
 	TS   int64  `json:"ts"`
+	// About is who a line from the table itself names, so that it can go with
+	// their account.
+	About int64 `json:"about,omitempty"`
 }
 
 type Member struct {
@@ -41,6 +48,10 @@ type Member struct {
 	Bot   bool   `json:"bot,omitempty"`
 	Frame string `json:"frame,omitempty"` // avatar frame, from the shop
 	Ready bool   `json:"ready,omitempty"` // asked for the next game at an online table
+	// AdUntil is set while a full-screen ad covers their screen, so that the
+	// next game does not start behind it. It lapses by itself in case the app
+	// never says the ad closed.
+	AdUntil int64 `json:"adUntil,omitempty"`
 }
 
 // RoomState is one table. It is stored whole in Redis and holds no pointers
@@ -55,16 +66,30 @@ type RoomState struct {
 	Players  []int64         `json:"players"`
 	Game     json.RawMessage `json:"game,omitempty"` // full state, secrets included
 	Recorded bool            `json:"recorded"`
-	Chat     []ChatMsg       `json:"chat"`
-	V        int64           `json:"v"` // bumped on every save; clients drop older snapshots
+	// Idle: no person has touched the current game yet. Set when a game
+	// begins, cleared by a person's turn or touch. A game that ends idle pays
+	// nothing and the table then waits to be asked for the next one. A table
+	// saved before this field existed reads as not idle, which is how such
+	// tables always behaved.
+	Idle bool      `json:"idle,omitempty"`
+	Chat []ChatMsg `json:"chat"`
+	V    int64     `json:"v"` // bumped on every save; clients drop older snapshots
+	// By is who typed the table's name, which may well be their own.
+	By int64 `json:"by,omitempty"`
 
 	// Online (matchmade) tables: no host controls, the game starts by itself.
-	Auto    bool  `json:"auto,omitempty"`
-	Solo    bool  `json:"solo,omitempty"`    // one person against computer players
-	StartAt int64 `json:"startAt,omitempty"` // unix ms of the pending start, 0 if none
-	Open    bool  `json:"open,omitempty"`    // listed in the matchmaking pool
-	FillAt  int64 `json:"fillAt,omitempty"`  // unix ms when a bot takes an empty seat
-	BotAt   int64 `json:"botAt,omitempty"`   // unix ms of the next bot move
+	Auto    bool    `json:"auto,omitempty"`
+	Solo    bool    `json:"solo,omitempty"`    // one person against computer players
+	StartAt int64   `json:"startAt,omitempty"` // unix ms of the pending start, 0 if none
+	AdSeen  []int64 `json:"adSeen,omitempty"`  // who has had their ad wait since the game began
+	Open    bool    `json:"open,omitempty"`    // listed in the matchmaking pool
+	FillAt  int64   `json:"fillAt,omitempty"`  // unix ms when a bot takes an empty seat
+	BotAt   int64   `json:"botAt,omitempty"`   // unix ms of the next bot move
+
+	// Holder invited a friend who was not in the app. Until HeldUntil (unix
+	// ms) their seat, and so the table, outlasts their dropping.
+	Holder    int64 `json:"holder,omitempty"`
+	HeldUntil int64 `json:"heldUntil,omitempty"`
 
 	game    games.Game
 	changed bool
@@ -117,12 +142,54 @@ func (r *RoomState) wake() int64 {
 		return a
 	}
 	if !r.playing() {
-		return first(r.StartAt, r.FillAt)
+		w := first(r.StartAt, r.FillAt)
+		for _, m := range r.Members {
+			w = first(w, m.AdUntil)
+		}
+		return w
 	}
 	if w := r.game.Wake(); !w.IsZero() {
 		return first(w.UnixMilli(), r.BotAt)
 	}
 	return r.BotAt
+}
+
+// held says whether the table is being kept for an invite. Online tables never
+// are: strangers would be left waiting.
+func (r *RoomState) held(now time.Time) bool {
+	return !r.Auto && r.Holder != 0 && now.UnixMilli() < r.HeldUntil
+}
+
+// endWait lets go of a held table once whoever held it is seen at it with
+// company. A friend arriving is not enough: a phone that has just locked looks
+// connected until the server's read of it times out.
+func (r *RoomState) endWait() {
+	if h := r.member(r.Holder); h == nil || h.Away != 0 {
+		return
+	}
+	for _, m := range r.Members {
+		if m.ID != r.Holder && m.Away == 0 && !m.Bot {
+			r.Holder, r.HeldUntil, r.changed = 0, 0, true
+			return
+		}
+	}
+}
+
+// grace is how long a member who dropped keeps their seat. A running game
+// waits no longer for the one holding the table than for anyone else.
+func (r *RoomState) grace(id int64, now time.Time) time.Duration {
+	if id == r.Holder && r.held(now) && !r.playing() {
+		return inviteGrace
+	}
+	return awayGrace
+}
+
+// ttl is how long the table lasts with no connection looking after it.
+func (r *RoomState) ttl(now time.Time) time.Duration {
+	if r.held(now) {
+		return inviteGrace + roomTTL
+	}
+	return roomTTL
 }
 
 func (r *RoomState) member(id int64) *Member {
@@ -132,6 +199,31 @@ func (r *RoomState) member(id int64) *Member {
 		}
 	}
 	return nil
+}
+
+// seat is where a member sits in the current game, -1 for someone watching.
+func (r *RoomState) seat(id int64) int {
+	for i, p := range r.Players {
+		if p == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// resting says that an online table is between games and waiting to be asked
+// for the next one: nobody touched the game that just ended, so nobody may be
+// there, and the table does not play on by itself. "next" from a person ends it.
+func (r *RoomState) resting() bool {
+	if !r.Auto || !r.Idle || r.StartAt != 0 || r.game == nil || !r.game.Done() {
+		return false
+	}
+	for _, m := range r.Members {
+		if !m.Bot && m.Away == 0 && m.Ready {
+			return false
+		}
+	}
+	return true
 }
 
 // snapshot is what clients receive: the room without secrets or server ids.
@@ -157,13 +249,23 @@ func (r *RoomState) snapshot() []byte {
 	b, _ := json.Marshal(map[string]any{"t": "room", "room": map[string]any{
 		"id": r.ID, "name": r.Name, "host": r.Host, "members": members,
 		"gameId": r.GameID, "players": r.Players, "game": game, "v": r.V,
-		"auto": r.Auto, "solo": r.Solo, "startAt": r.StartAt,
+		"auto": r.Auto, "solo": r.Solo, "startAt": r.StartAt, "rest": r.resting(), "idle": r.Idle,
+		"hold": r.heldByAd(time.Now()),
 	}})
 	return b
 }
 
 func (r *RoomState) say(from int64, name, text string) {
-	msg := ChatMsg{from, name, text, time.Now().UnixMilli()}
+	r.post(ChatMsg{From: from, Name: name, Text: text})
+}
+
+// announce is a line from the table itself that names a member.
+func (r *RoomState) announce(about int64, text string) {
+	r.post(ChatMsg{About: about, Text: text})
+}
+
+func (r *RoomState) post(msg ChatMsg) {
+	msg.TS = time.Now().UnixMilli()
 	r.Chat = append(r.Chat, msg)
 	if len(r.Chat) > chatHistory {
 		r.Chat = r.Chat[len(r.Chat)-chatHistory:]
@@ -176,6 +278,9 @@ func (r *RoomState) join(id int64, name, inst, conn string) error {
 	if m := r.member(id); m != nil { // coming back, possibly on another server
 		m.Away, m.Inst, m.Conn, m.Voice, m.Muted = 0, inst, conn, false, false
 		r.changed = true
+		if id == r.Holder {
+			r.endWait()
+		}
 		return nil
 	}
 	if len(r.Members) >= maxMembers {
@@ -192,11 +297,13 @@ func (r *RoomState) join(id int64, name, inst, conn string) error {
 			return userErr("That table is full")
 		}
 	}
-	r.Members = append(r.Members, &Member{ID: id, Name: name, Inst: inst, Conn: conn})
+	// Someone new sitting down at a resting table is asking for a game: it
+	// counts down again. (resting is only ever true at an online table.)
+	r.Members = append(r.Members, &Member{ID: id, Name: name, Inst: inst, Conn: conn, Ready: r.resting()})
 	if r.member(r.Host) == nil {
 		r.Host = id
 	}
-	r.say(0, "", name+" joined")
+	r.announce(id, name+" joined")
 	return nil
 }
 
@@ -210,7 +317,28 @@ func (r *RoomState) drop(id int64, conn string) {
 }
 
 // remove takes a member out for good and ends a game they were playing.
-func (r *RoomState) remove(id int64) {
+func (r *RoomState) remove(id int64) { r.unseat(id, true) }
+
+// forget takes a deleted account off the table at once: their seat, what they
+// said, the lines that name them and a table name that may.
+func (r *RoomState) forget(uid int64) {
+	seated := r.member(uid) != nil
+	r.unseat(uid, false)
+	lines := len(r.Chat)
+	r.Chat = slices.DeleteFunc(r.Chat, func(m ChatMsg) bool { return m.From == uid || m.About == uid })
+	named := r.By == uid
+	if named {
+		r.Name, r.By = "Game table", 0
+	}
+	if !seated && !named && lines == len(r.Chat) {
+		return
+	}
+	r.changed = true
+	r.out = append(r.out, outMsg{0, map[string]any{"t": "history", "chat": r.Chat}})
+}
+
+// unseat is remove, which tells the table who left unless tell is false.
+func (r *RoomState) unseat(id int64, tell bool) {
 	idx := -1
 	for i, m := range r.Members {
 		if m.ID == id {
@@ -223,6 +351,9 @@ func (r *RoomState) remove(id int64) {
 	name := r.Members[idx].Name
 	r.Members = append(r.Members[:idx], r.Members[idx+1:]...)
 	r.changed = true
+	if id == r.Holder {
+		r.Holder, r.HeldUntil = 0, 0
+	}
 	if len(r.Members) == 0 {
 		return
 	}
@@ -235,7 +366,9 @@ func (r *RoomState) remove(id int64) {
 			}
 		}
 	}
-	r.say(0, "", name+" left")
+	if tell {
+		r.announce(id, name+" left")
+	}
 	if r.playing() {
 		for _, p := range r.Players {
 			if p == id {
@@ -258,7 +391,7 @@ func (r *RoomState) sweep(alive func(inst string) bool, now time.Time) {
 			m.Away, m.Voice, m.Muted = now.UnixMilli(), false, false
 			r.changed = true
 		}
-		if m.Away != 0 && now.UnixMilli()-m.Away > awayGrace.Milliseconds() {
+		if m.Away != 0 && now.UnixMilli()-m.Away > r.grace(m.ID, now).Milliseconds() {
 			gone = append(gone, m.ID)
 		}
 	}
@@ -280,7 +413,34 @@ const (
 	matchWait   = 5 * time.Second  // from "enough players" to the first game
 	fullWait    = 2 * time.Second  // the same, when every seat is taken
 	rematchWait = 10 * time.Second // between games at an online table
+	adHold      = 45 * time.Second // longest the next game waits for an ad
 )
+
+// heldByAd reports whether someone here still has a full-screen ad open.
+func (r *RoomState) heldByAd(now time.Time) bool {
+	for _, m := range r.Members {
+		if m.Away == 0 && m.AdUntil > now.UnixMilli() {
+			return true
+		}
+	}
+	return false
+}
+
+// allAsked reports whether there are people present and all of them have
+// asked for the next game.
+func (r *RoomState) allAsked() bool {
+	asked := false
+	for _, m := range r.Members {
+		if m.Bot || m.Away != 0 {
+			continue
+		}
+		if !m.Ready {
+			return false
+		}
+		asked = true
+	}
+	return asked
+}
 
 // begin seats everyone present and starts the selected game.
 func (r *RoomState) begin(info *games.Info) bool {
@@ -293,9 +453,10 @@ func (r *RoomState) begin(info *games.Info) bool {
 	if len(seats) < info.Min {
 		return false
 	}
-	r.Players, r.game, r.Recorded = seats, info.New(len(seats)), false
+	r.Players, r.game, r.Recorded, r.Idle = seats, info.New(len(seats)), false, true
+	r.AdSeen = nil
 	for _, mem := range r.Members {
-		mem.Ready = false
+		mem.Ready, mem.AdUntil = false, 0
 	}
 	r.say(0, "", info.Name+" started")
 	return true
@@ -305,6 +466,13 @@ func (r *RoomState) begin(info *games.Info) bool {
 // pool and starts the game once enough players are present. Called after
 // every change and on timer ticks.
 func (r *RoomState) auto(now time.Time) {
+	// A wait for an ad ends by itself. Cleared here for every kind of table: a
+	// time left in the past would keep waking it.
+	for _, m := range r.Members {
+		if m.AdUntil != 0 && m.AdUntil <= now.UnixMilli() {
+			m.AdUntil, r.changed = 0, true
+		}
+	}
 	if !r.Auto {
 		return
 	}
@@ -344,18 +512,26 @@ func (r *RoomState) auto(now time.Time) {
 		setOpen(false)
 		return
 	}
-	setOpen(!r.Solo && len(r.Members) < info.Max)
-	present := 0
+	present, people := 0, 0
 	for _, m := range r.Members {
 		if m.Away == 0 {
 			present++
+			if !m.Bot {
+				people++
+			}
 		}
 	}
+	// A table resting between games, or with nobody connected to it, is not
+	// offered to newcomers: whoever is there may have walked away, and they are
+	// better off somewhere lively.
+	setOpen(!r.Solo && people > 0 && len(r.Members) < info.Max && !(present >= info.Min && r.resting()))
 	if present < info.Min {
 		clear()
-		if len(r.Members) >= info.Max {
-			// Someone is only away for a moment: their seat is kept, so a
-			// computer player must not take the table over its limit.
+		if len(r.Members) >= info.Min {
+			// The table has enough players and is only short because someone
+			// is away for a moment. Their seat is kept, so no computer player
+			// sits down: the table waits for them to come back, or to be
+			// removed when they have been gone too long.
 			noFill()
 			return
 		}
@@ -374,10 +550,20 @@ func (r *RoomState) auto(now time.Time) {
 		return
 	}
 	noFill()
+	if r.heldByAd(now) {
+		clear() // the countdown starts once the ad is gone
+		return
+	}
 	if r.StartAt == 0 {
+		if r.resting() {
+			return
+		}
 		wait := matchWait
 		if r.game != nil {
 			wait = rematchWait
+			if r.allAsked() {
+				wait = fullWait
+			}
 		} else if present >= info.Max || r.Solo {
 			wait = fullWait
 		}
@@ -391,11 +577,29 @@ func (r *RoomState) auto(now time.Time) {
 }
 
 // afterMove notes a finished game for the leaderboard, exactly once.
+// step is what follows every change and every timer tick: countdowns start
+// or stop, then the computer players move. When a computer player's move ends
+// the game, the countdown to the next game has to start here as well, because
+// a table with no countdown has nothing that wakes it.
+func (r *RoomState) step(now time.Time) {
+	r.auto(now)
+	was := r.playing()
+	r.bots(now)
+	if was && !r.playing() {
+		r.auto(now)
+	}
+}
+
 func (r *RoomState) afterMove() {
 	if r.game == nil || !r.game.Done() || r.Recorded {
 		return
 	}
 	r.Recorded = true
+	if r.Idle {
+		// The game ran to its end on timers and computer players alone.
+		// Rewards are for playing, so there is nothing to record.
+		return
+	}
 	res := &gameResult{players: append([]int64{}, r.Players...)}
 	for _, id := range r.Players {
 		if id < 0 { // games against bots do not count on the leaderboard
@@ -430,6 +634,10 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 	if me == nil {
 		return userErr("You are not at this table any more")
 	}
+	// Anything the one holding the table does shows they are really at it.
+	if uid == r.Holder {
+		r.endWait()
+	}
 	switch m.T {
 	case "chat":
 		text := strings.TrimSpace(m.Text)
@@ -453,9 +661,9 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 				return nil
 			}
 		}
-		if r.StartAt != 0 {
-			r.StartAt = time.Now().UnixMilli()
-		}
+		// Everyone here has asked: start now. (If a seat is empty, auto
+		// clears this again and fills the seat first.)
+		r.StartAt = time.Now().UnixMilli()
 
 	case "select":
 		if r.Auto {
@@ -482,6 +690,9 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 		if r.playing() {
 			return userErr("A game is already running")
 		}
+		if r.heldByAd(time.Now()) {
+			return userErr("One moment. The next game can start shortly.")
+		}
 		info := games.ByID(r.GameID)
 		if info == nil {
 			return userErr("Pick a game first")
@@ -503,20 +714,36 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 		if !r.playing() {
 			return nil
 		}
-		p := -1
-		for i, id := range r.Players {
-			if id == uid {
-				p = i
-			}
-		}
+		p := r.seat(uid)
 		if p < 0 {
 			return userErr("You are watching this game")
 		}
 		if err := r.game.Act(p, m.Data); err != nil {
 			return userErr(err.Error())
 		}
-		r.changed = true
+		r.Idle, r.changed = false, true
 		r.afterMove()
+
+	case "here":
+		// The app sends this once a game, the first time the player touches
+		// the board. Some games can be followed closely with no turn to take
+		// (in Tambola every prize may go to someone else first), so a touch
+		// counts as playing just as a turn does.
+		if r.Idle && r.playing() && r.seat(uid) >= 0 {
+			r.Idle, r.changed = false, true
+		}
+
+	case "ad":
+		// The app says when a full-screen ad opens over this table and when it
+		// closes. One wait per player per finished game, remembered even if
+		// they leave and come back, so it cannot keep a table waiting.
+		if !m.On {
+			if me.AdUntil != 0 {
+				me.AdUntil, r.changed = 0, true
+			}
+		} else if !slices.Contains(r.AdSeen, uid) && r.game != nil && r.game.Done() {
+			me.AdUntil, r.AdSeen, r.changed = time.Now().Add(adHold).UnixMilli(), append(r.AdSeen, uid), true
+		}
 
 	case "voice":
 		me.Voice, me.Muted, r.changed = m.On, m.On && m.Muted, true

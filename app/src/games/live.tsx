@@ -35,9 +35,11 @@ export function Quiz({ g, me, names, act }: GameProps) {
           </Tap>
         );
       })}
-      <Text style={[ui.dim, { textAlign: 'center' }]}>
-        {g.reveal ? 'Next question coming up…' : `${g.answered.filter(Boolean).length} of ${g.n} answered`}
-      </Text>
+      {!g.over && (
+        <Text style={[ui.dim, { textAlign: 'center' }]}>
+          {g.reveal ? 'Next question coming up…' : `${g.answered.filter(Boolean).length} of ${g.n} answered`}
+        </Text>
+      )}
     </View>
   );
 }

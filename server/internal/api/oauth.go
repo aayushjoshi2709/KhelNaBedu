@@ -75,6 +75,12 @@ func oauthProviders() []string {
 func getJSON(u string, into any) error {
 	res, err := oauthHTTP.Get(u)
 	if err != nil {
+		// The address carries the sign-in token, with the person's email in
+		// it, and this error is logged: keep the address out.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
 		return err
 	}
 	defer res.Body.Close()
@@ -127,7 +133,7 @@ func appleJWKS() ([]jwk, error) {
 		return appleKeys.keys, nil
 	}
 	var set struct{ Keys []jwk }
-	if err := getJSON("https://appleid.apple.com/auth/keys", &set); err != nil {
+	if err := getJSON(appleBase+"/auth/keys", &set); err != nil {
 		return nil, err
 	}
 	appleKeys.keys, appleKeys.at = set.Keys, time.Now()
@@ -259,8 +265,11 @@ func nameBase(id identity) string {
 	return base
 }
 
-// socialUser finds the account tied to a provider identity, or makes one.
-func (a *App) socialUser(provider string, id identity) (User, error) {
+var errNoAccount = errors.New("no account")
+
+// socialUser finds the account tied to a provider identity. With create it
+// makes one when there is none.
+func (a *App) socialUser(provider string, id identity, create bool) (User, error) {
 	var uid int64
 	if a.db.QueryRow(`SELECT user_id FROM identities WHERE provider = $1 AND sub = $2`, provider, id.Sub).Scan(&uid) == nil {
 		return a.user(uid)
@@ -274,6 +283,9 @@ func (a *App) socialUser(provider string, id identity) (User, error) {
 			}
 			return a.user(uid)
 		}
+	}
+	if !create {
+		return User{}, errNoAccount
 	}
 	base := nameBase(id)
 	for try := 0; try < 8; try++ {
@@ -303,6 +315,9 @@ func (a *App) oauth(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Provider string `json:"provider"`
 		Token    string `json:"token"`
+		// Existing asks only for an account that is already there, as the
+		// account deletion page does: it must never make a new one.
+		Existing bool `json:"existing"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&in) != nil || in.Token == "" {
 		fail(w, 400, "Bad request")
@@ -331,7 +346,11 @@ func (a *App) oauth(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, label+" sign-in did not work. Try again")
 		return
 	}
-	u, err := a.socialUser(in.Provider, id)
+	u, err := a.socialUser(in.Provider, id, !in.Existing)
+	if err == errNoAccount {
+		fail(w, 404, "No account here uses that "+label+" sign-in")
+		return
+	}
 	if err != nil {
 		log.Printf("oauth account: %v", err)
 		fail(w, 500, "Could not open your account. Try again")

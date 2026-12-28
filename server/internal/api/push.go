@@ -9,12 +9,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"gameroom/server/internal/realtime"
 )
 
 // Push notifications. A phone registers its Expo push token after the player
 // allows notifications; the server sends through Expo's push service, which
 // relays to Apple and Google. Pushes are only about people the player knows:
-// a friend request, a request accepted, a friend inviting them to play.
+// a friend request, a request accepted, a friend inviting them to play. Each
+// player chooses which of these reach them: see settings.go.
 //
 //	PUSH_URL  where pushes are posted (default: Expo's push service).
 //	          Set to "off" to send nothing.
@@ -81,32 +84,58 @@ type pushMsg struct {
 	Body  string         `json:"body"`
 	Data  map[string]any `json:"data,omitempty"`
 	Sound string         `json:"sound,omitempty"`
+	TTL   int            `json:"ttl,omitempty"` // seconds; dropped if not delivered in them
+}
+
+// pushGate is the key that stops one person buzzing another again too soon.
+func pushGate(kind string, from, to int64) string {
+	return "gr:push:" + kind + ":" + strconv.FormatInt(from, 10) + ":" + strconv.FormatInt(to, 10)
+}
+
+// inviteOpened lets a friend's next invite buzz again soon, once the player has
+// opened the app to the last one. Not at once, so that invite after invite
+// cannot follow them out of the app.
+func (a *App) inviteOpened(to, from int64) {
+	a.rdb.ExpireLT(context.Background(), pushGate("invite", from, to), 2*time.Minute)
 }
 
 // notify sends one push to every device of a player and reports whether the
-// player has a device to reach. kind and from limit repeats: the same person
+// player can be told this way. kind and from limit repeats: the same person
 // can cause the same kind of push to someone once in ten minutes.
 func (a *App) notify(to, from int64, kind, title, body string, data map[string]any) bool {
 	if pushURL() == "off" {
+		return false
+	}
+	wanted, quiet := a.wantsPush(to, kind, time.Now())
+	if !wanted {
 		return false
 	}
 	rows, err := a.db.Query(`SELECT token FROM devices WHERE uid = $1`, to)
 	if err != nil {
 		return false
 	}
+	// An invite that arrives after it has lapsed only misleads.
+	life := 0
+	if kind == "invite" {
+		life = int(realtime.InviteTTL / time.Second)
+	}
 	var msgs []pushMsg
 	for rows.Next() {
 		var t string
 		if rows.Scan(&t) == nil {
-			msgs = append(msgs, pushMsg{To: t, Title: title, Body: body, Data: data, Sound: "default"})
+			msgs = append(msgs, pushMsg{To: t, Title: title, Body: body, Data: data, Sound: "default", TTL: life})
 		}
 	}
 	rows.Close()
 	if len(msgs) == 0 {
 		return false
 	}
-	gate := "gr:push:" + kind + ":" + strconv.FormatInt(from, 10) + ":" + strconv.FormatInt(to, 10)
-	if ok, _ := a.rdb.SetNX(context.Background(), gate, 1, 10*time.Minute).Result(); !ok {
+	if quiet {
+		// Nothing buzzes at night. An invite still goes through, to wait in the
+		// app: refusing it would tell the friend what time it is there.
+		return kind == "invite"
+	}
+	if ok, _ := a.rdb.SetNX(context.Background(), pushGate(kind, from, to), 1, 10*time.Minute).Result(); !ok {
 		return true // reachable, but they were told a moment ago
 	}
 	go a.sendPush(msgs)

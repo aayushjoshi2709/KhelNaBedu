@@ -103,7 +103,8 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 		won[id] = true
 	}
 	day := today()
-	// Friends who finished this game together keep their shared streak going.
+	// Each two people who finished this game together: it is counted for them
+	// (pairs.go), and friends keep their shared streak going.
 	for i, x := range players {
 		for _, y := range players[i+1:] {
 			if x <= 0 || y <= 0 {
@@ -111,8 +112,10 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 			}
 			var streak int
 			var last string
-			if a.db.QueryRow(`SELECT streak, coalesce(last_play::text, '') FROM friends WHERE accepted AND
-				((a = $1 AND b = $2) OR (a = $2 AND b = $1))`, x, y).Scan(&streak, &last) != nil {
+			err := a.db.QueryRow(`SELECT streak, coalesce(last_play::text, '') FROM friends WHERE accepted AND
+				((a = $1 AND b = $2) OR (a = $2 AND b = $1))`, x, y).Scan(&streak, &last)
+			a.playedTogether(x, y, err == nil)
+			if err != nil {
 				continue
 			}
 			a.db.Exec(`UPDATE friends SET streak = $3, last_play = $4::date WHERE
@@ -129,20 +132,26 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 					ON CONFLICT (a, b) DO UPDATE SET at = now()`, id, o)
 			}
 		}
-		friend := false
+		// person: another person played in this game, whether or not a
+		// computer player sat at the table too. friend: one of them is a friend.
+		friend, person := false, false
 		for _, o := range players {
-			if o > 0 && o != id && a.areFriends(id, o) {
-				friend = true
-				break
+			if o > 0 && o != id {
+				person = true
+				if a.areFriends(id, o) {
+					friend = true
+					break
+				}
 			}
 		}
 		tx, err := a.db.Begin()
 		if err != nil {
 			continue
 		}
-		var streak, freezes int
+		var streak, freezes, paid int
 		var last string
-		if tx.QueryRow(`SELECT streak, coalesce(last_play::text, ''), freezes FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&streak, &last, &freezes) != nil {
+		if tx.QueryRow(`SELECT streak, coalesce(last_play::text, ''), freezes, starter FROM users WHERE id = $1 FOR UPDATE`, id).
+			Scan(&streak, &last, &freezes, &paid) != nil {
 			tx.Rollback()
 			continue
 		}
@@ -158,14 +167,16 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 		if practice {
 			w, p = 0, 0
 		}
-		// Daily missions: count this game, pay for any mission it completes.
+		// Count this game towards today's tally.
 		var was tally
 		tx.QueryRow(`SELECT games, people, friend, wins FROM daily WHERE uid = $1 AND day = $2::date`, id, day).
 			Scan(&was.games, &was.people, &was.friend, &was.wins)
 		now := was
 		now.games++
-		if !practice {
+		if person {
 			now.people++
+		}
+		if !practice { // a win only counts with no computer player at the table
 			now.wins += w
 		}
 		if friend {
@@ -177,9 +188,25 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 			tx.Rollback()
 			continue
 		}
+		// Pay for any daily mission this game completes, and, for a new
+		// player, for the getting-started steps it completes. Daily missions
+		// are paid even while the steps are what the player sees, so that
+		// "Earned" is true for every one of them once they do appear.
 		r.gain += missionXP(day, was, now)
+		met := paid
+		if paid != starterAll {
+			// If reading the steps fails, the game is still paid: the read is
+			// undone on its own and the steps are looked at again next time.
+			tx.Exec(`SAVEPOINT steps`)
+			if l, err := lifeOf(tx, id); err == nil {
+				met |= starterMet(l)
+				r.gain += starterXP(paid, met)
+			} else {
+				tx.Exec(`ROLLBACK TO SAVEPOINT steps`)
+			}
+		}
 		if _, err := tx.Exec(`UPDATE users SET played = played + $7, wins = wins + $2, xp = xp + $3, coins = coins + $3, streak = $4,
-			last_play = $5::date, last_gain = $3, last_bonus = $6 WHERE id = $1`, id, w, r.gain, r.streak, day, r.bonus, p); err != nil {
+			last_play = $5::date, last_gain = $3, last_bonus = $6, starter = $8 WHERE id = $1`, id, w, r.gain, r.streak, day, r.bonus, p, met); err != nil {
 			tx.Rollback()
 			continue
 		}
