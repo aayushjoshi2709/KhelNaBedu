@@ -33,7 +33,7 @@ images, copies them to the server over SSH and rolls them out.
 ## Settings to add: email, Google
 
 The backend reads these from the secret `khelnabedu-optional`, which
-`bootstrap.sh` creates with the voice relay's login already in it. Add only
+`bootstrap.sh` creates with the voice relay's settings already in it. Add only
 the keys you have; run on the server, then restart the backend:
 
 ```bash
@@ -53,7 +53,7 @@ k3s kubectl -n khelnabedu rollout restart deployment/server
 | `APPLE_CLIENT_IDS` | Continue with Apple |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Deleting an account also withdraws its Sign in with Apple access (`APPLE_PRIVATE_KEY` is the text of the .p8 key) |
 | `DELETED_KEEP_DAYS` | Days a deleted account's username, email, join date, Google or Apple sign-in id and the reports about it are kept (default 180, `0` keeps nothing). India's IT Rules 2021, rule 3(1)(h), ask intermediaries to keep registration details for 180 days, so take legal advice before setting it lower |
-| `TURN_URL`, `TURN_USER`, `TURN_PASS` | Voice relay; already set by `bootstrap.sh` |
+| `TURN_URL`, `TURN_SECRET` | [Voice relay](#voice-relay); already set by `bootstrap.sh` |
 | `PUSH_URL` | Set to `off` to send no push notifications |
 
 The account deletion page that the store listings link to is `https://<your host>/delete-account`.
@@ -68,6 +68,29 @@ The phone apps read `EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID` and
 
 Facebook sign-in is switched off: its button was removed from the app. The
 backend still accepts it if `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET` are set.
+
+## Voice relay
+
+Phones that cannot reach each other directly send their audio through coturn
+(`k8s/turn.yaml`). It has no fixed password. `/api/config` gives a signed-in
+player with a confirmed email their own login, which lasts six hours and is
+made with `TURN_SECRET`; coturn checks it with the same secret. Anyone else
+gets only the STUN server. coturn's limit of 12 relayed connections
+(`--user-quota`) is counted per player.
+
+**A server set up before this** has no `TURN_SECRET` yet, and the relay does not
+start without one. Run this on it before you deploy (the secret is not printed):
+
+```bash
+k3s kubectl -n khelnabedu patch secret khelnabedu-optional --type merge -p "{\"stringData\":{\"TURN_SECRET\":\"$(openssl rand -hex 32)\"}}"
+```
+
+`TURN_USER` and `TURN_PASS` are no longer read. If you deployed first, or to
+change the secret later, run the same command and then restart both:
+
+```bash
+k3s kubectl -n khelnabedu rollout restart deployment/server deployment/turn
+```
 
 ## Useful commands on the server
 

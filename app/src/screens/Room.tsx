@@ -14,10 +14,10 @@ import { EMOJI, STICKERS, Sticker, chatPreview, stickerCode, stickerOf } from '.
 import { useCountdown } from '../games/shared';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, ON_ART, ON_ART_DIM, C, MAX_W, SEAT } from '../theme';
-import { api } from '../api';
+import { api, within } from '../api';
 import type { ChatMsg, FriendList, GameInfo, IceServer, Member, Mission, Room as RoomT, User } from '../types';
 import { Avatar, BlockAsk, Btn, IconTile, Sheet, SheetClose, ui, ConnBar, Tap, holdPopups } from '../ui';
-import { Voice } from '../voice';
+import { Voice, type IceConfig } from '../voice';
 
 // closest is the open mission that needs the least to finish.
 const closest = (ms: Mission[]) => ms.filter((m) => !m.done).sort((a, b) => a.goal - a.have - (b.goal - b.have))[0] ?? null;
@@ -166,7 +166,10 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
 
   // Voice: one Voice object for as long as we sit at this table.
   useEffect(() => {
-    const v = new Voice(user.id, ice, (to, data) => conn.send({ t: 'rtc', to, data }));
+    // The relay login is each player's own, so it is asked for as this one. A
+    // request that hangs must not keep voice from starting.
+    const config = () => within(api<IceConfig>('/api/config', undefined, token), 5000);
+    const v = new Voice(user.id, ice, config, (to, data) => conn.send({ t: 'rtc', to, data }));
     voice.current = v;
     rtcHandler.current = (from, data) => v.handle(from, data);
     return () => {
@@ -193,6 +196,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     }
     try {
       await v.start();
+      if (!v.on) return; // left the table while it was starting
       setVoiceOn(true);
       conn.send({ t: 'voice', on: true, muted: false });
     } catch (e: any) {

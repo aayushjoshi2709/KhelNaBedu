@@ -184,8 +184,8 @@ scale-down and a crash. It uses Redis database 9.
   grants ad-free when started with `DEV_PURCHASES=1`.
 - **Ad ids.** `app.json` and the app use Google's test ids. Set your AdMob app
   ids in `app.json` and the `EXPO_PUBLIC_ADMOB_*` unit ids before release.
-- **TURN.** Voice is peer to peer. Without a TURN relay (`TURN_URL`) many
-  mobile-network users will not connect.
+- **TURN.** Voice is peer to peer. Without a TURN relay (`TURN_URL` and
+  `TURN_SECRET`) many mobile-network users will not connect.
 - **Moderation.** No reporting, blocking or age gate.
 - **Rate limiting** on login and chat.
 

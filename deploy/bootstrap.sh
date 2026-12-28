@@ -29,14 +29,20 @@ else
   echo "Secret khelnabedu already exists, left as is"
 fi
 
-# Voice relay login, handed to the app by the backend (see k8s/turn.yaml).
+# Voice relay: its address, and the secret the backend makes players' logins
+# with and coturn checks them with (see k8s/turn.yaml). It is never printed.
 if ! k3s kubectl -n khelnabedu get secret khelnabedu-optional >/dev/null 2>&1; then
   ip=$(hostname -I | awk '{print $1}')
+  turn=$(openssl rand -hex 32)
   k3s kubectl -n khelnabedu create secret generic khelnabedu-optional \
     --from-literal=TURN_URL="turn:$ip:3478" \
-    --from-literal=TURN_USER=khelnabedu \
-    --from-literal=TURN_PASS="$(openssl rand -hex 16)"
+    --from-literal=TURN_SECRET="$turn"
   echo "Created secret khelnabedu-optional"
+elif [ -z "$(k3s kubectl -n khelnabedu get secret khelnabedu-optional -o jsonpath='{.data.TURN_SECRET}')" ]; then
+  # A server set up when the relay had one fixed login.
+  turn=$(openssl rand -hex 32)
+  k3s kubectl -n khelnabedu patch secret khelnabedu-optional --type merge -p "{\"stringData\":{\"TURN_SECRET\":\"$turn\"}}"
+  echo "Added TURN_SECRET to secret khelnabedu-optional"
 fi
 
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then

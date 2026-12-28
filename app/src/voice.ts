@@ -3,6 +3,10 @@ import type { IceServer } from './types';
 
 type Peer = { pc: any; queued: any[]; ready: boolean };
 
+// What /api/config says about reaching the others. turnTtl is how many seconds
+// the relay login among iceServers lasts, left out when there is none.
+export type IceConfig = { iceServers: IceServer[]; turnTtl?: number };
+
 // Voice chat for one table: a direct audio connection to every other member
 // who has voice on. The backend only relays the setup messages.
 //
@@ -11,18 +15,48 @@ type Peer = { pc: any; queued: any[]; ready: boolean };
 export class Voice {
   private peers = new Map<number, Peer>();
   private stream: any = null;
+  // Moves on at every start and stop, so that one still waiting gives up.
+  private run = 0;
+  private renewal?: ReturnType<typeof setTimeout>;
   on = false;
 
   constructor(
     private me: number,
-    private ice: IceServer[],
+    private ice: IceServer[], // used only while config has not answered
+    private config: () => Promise<IceConfig>, // asked as this player
     private signal: (to: number, data: object) => void,
   ) {}
 
   async start() {
     if (!rtc.available) throw new Error(rtc.reason);
-    this.stream = await rtc.getMic();
+    const run = ++this.run;
+    const stream = await rtc.getMic();
+    await this.renew(run); // the relay login is in hand before anyone is called
+    if (run !== this.run) {
+      // Left while this was waiting: let the microphone go again.
+      stream.getTracks().forEach((t: any) => t.stop());
+      return;
+    }
+    this.stream = stream;
     this.on = true;
+  }
+
+  // Asks for the ICE servers, and again halfway through the life of the relay
+  // login, for whoever joins the call later. Calls already up keep theirs.
+  private async renew(run: number) {
+    if (run !== this.run) return;
+    clearTimeout(this.renewal);
+    let wait = 30_000; // try again after a failure
+    try {
+      const c = await this.config();
+      if (run !== this.run) return;
+      this.ice = c.iceServers;
+      if (!c.turnTtl) return; // no relay login to keep fresh
+      wait = c.turnTtl * 500; // halfway, in milliseconds
+    } catch {
+      if (run !== this.run) return;
+    }
+    this.renewal = setTimeout(() => this.renew(run), wait);
   }
 
   setMuted(muted: boolean) {
@@ -30,6 +64,8 @@ export class Voice {
   }
 
   stop() {
+    this.run++;
+    clearTimeout(this.renewal);
     this.on = false;
     for (const id of [...this.peers.keys()]) this.hangUp(id);
     this.stream?.getTracks().forEach((t: any) => t.stop());

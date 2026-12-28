@@ -7,7 +7,9 @@
 //	DATABASE_URL   Postgres, shared by all instances
 //	REDIS_URL      Redis, shared by all instances
 //	JWT_SECRET     token signing key, must be the same on every instance
-//	TURN_URL, TURN_USER, TURN_PASS   optional TURN relay for voice
+//	TURN_URL       optional TURN relay for voice, e.g. turn:203.0.113.7:3478
+//	TURN_SECRET    the relay's secret (coturn --static-auth-secret), used to
+//	               give each signed-in player a short-lived login for it
 //	DEV_PURCHASES  set to 1 to grant purchases without store verification
 //	DELETED_KEEP_DAYS  how long sign-up details of a deleted account are
 //	                   kept (default 180, 0 keeps none)
@@ -70,6 +72,9 @@ func main() {
 	}
 	if why := api.AppleRevokeProblem(); why != "" {
 		log.Printf("warning: Sign in with Apple is on, but deleting an account will not withdraw Apple's access: %s", why)
+	}
+	if os.Getenv("TURN_URL") != "" && os.Getenv("TURN_SECRET") == "" {
+		log.Print("warning: TURN_URL is set but TURN_SECRET is not, so voice gets no relay")
 	}
 
 	// What was set aside from deleted accounts, and the record of who played
