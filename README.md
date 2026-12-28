@@ -88,8 +88,9 @@ while the app is open.
 
 Sign-up needs an email. The server emails a 6-digit code (10 minutes, 5
 tries, resend after 30 seconds) and the account cannot open a table until it
-is confirmed. Set `SMTP_HOST`, `SMTP_PORT` (587), `SMTP_USER`, `SMTP_PASS`
-and `SMTP_FROM` to send real email. With no `SMTP_HOST` the code is only
+is confirmed. To send real email set `MAILGUN_API_KEY` (a Mailgun sending key)
+and `MAILGUN_DOMAIN`, or, for another provider, `SMTP_HOST`, `SMTP_PORT` (587),
+`SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`. With neither the code is only
 written to the server log, which is for development and must not ship.
 Accounts created before this feature count as verified.
 

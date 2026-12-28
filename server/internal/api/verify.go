@@ -9,8 +9,6 @@ import (
 	"log"
 	"math/big"
 	"net/http"
-	"net/smtp"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -29,7 +27,9 @@ const (
 	keyCodeGate = "gr:vcg:%d" // resend rate limit
 )
 
-var emailRe = regexp.MustCompile(`^[^@\s]+@[^@\s]+\.[^@\s]{2,}$`)
+// No comma, semicolon or angle bracket: a mail service reads those as a list or
+// a name, which would let one victim's address sign up any number of accounts.
+var emailRe = regexp.MustCompile(`^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]{2,}$`)
 
 func validEmail(e string) bool { return len(e) <= 254 && emailRe.MatchString(e) }
 
@@ -41,9 +41,7 @@ func newCode() string {
 	return fmt.Sprintf("%06d", n.Int64())
 }
 
-// sendCode makes a fresh code for the account and emails it. With no SMTP
-// server configured it writes the code to the server log instead, which is
-// only good for development.
+// sendCode makes a fresh code for the account and emails it (see mailCode).
 func (a *App) sendCode(uid int64, email string) error {
 	ctx := context.Background()
 	ok, err := a.rdb.SetNX(ctx, fmt.Sprintf(keyCodeGate, uid), 1, codeResend).Result()
@@ -61,25 +59,6 @@ func (a *App) sendCode(uid int64, email string) error {
 		return err
 	}
 	return mailCode(email, code, "confirmation")
-}
-
-// mailCode emails a code. With no SMTP server configured it writes the code
-// to the server log instead, which is only good for development.
-func mailCode(email, code, what string) error {
-	host := os.Getenv("SMTP_HOST")
-	if host == "" {
-		log.Printf("DEV ONLY, no SMTP_HOST set: %s code for %s is %s", what, email, code)
-		return nil
-	}
-	from := os.Getenv("SMTP_FROM")
-	msg := "From: " + from + "\r\nTo: " + email + "\r\nSubject: Your code: " + code +
-		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
-		"Your " + what + " code is " + code + ".\r\nIt works for 10 minutes. If you did not ask for it, ignore this email.\r\n"
-	var auth smtp.Auth
-	if u := os.Getenv("SMTP_USER"); u != "" {
-		auth = smtp.PlainAuth("", u, os.Getenv("SMTP_PASS"), host)
-	}
-	return smtp.SendMail(host+":"+env("SMTP_PORT", "587"), auth, from, []string{email}, []byte(msg))
 }
 
 var errTooSoon = fmt.Errorf("wait")

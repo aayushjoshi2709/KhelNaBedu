@@ -46,9 +46,15 @@ k3s kubectl -n khelnabedu patch secret khelnabedu-optional --type merge -p '{"st
 k3s kubectl -n khelnabedu rollout restart deployment/server
 ```
 
+For email through Mailgun there is a script, run from your own computer:
+`bash deploy/set-mail.sh root@<server>`. It asks for a Mailgun sending key
+(Domain settings > Sending keys) without showing it, sets the three mail keys
+and restarts the backend.
+
 | Key | What it turns on |
 |---|---|
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASS` | Sign-up and password-reset codes by email. Without `SMTP_HOST` the codes only go to the backend's log. |
+| `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, `MAIL_FROM` | Sign-up and password-reset codes by email through Mailgun's web API. `MAIL_FROM` is optional. For Mailgun's EU region also set `MAILGUN_API_BASE` to `https://api.eu.mailgun.net`. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASS` | The same codes over SMTP, for another provider; used when there is no `MAILGUN_API_KEY`. With neither, the codes only go to the backend's log. |
 | `GOOGLE_CLIENT_IDS` | Continue with Google (comma-separated list of every client id you use) |
 | `APPLE_CLIENT_IDS` | Continue with Apple |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Deleting an account also withdraws its Sign in with Apple access (`APPLE_PRIVATE_KEY` is the text of the .p8 key) |
