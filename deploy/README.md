@@ -56,21 +56,25 @@ and restarts the backend.
 | `MAILGUN_API_KEY`, `MAILGUN_DOMAIN`, `MAIL_FROM` | Sign-up and password-reset codes by email through Mailgun's web API. `MAIL_FROM` is optional. For Mailgun's EU region also set `MAILGUN_API_BASE` to `https://api.eu.mailgun.net`. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`, `SMTP_USER`, `SMTP_PASS` | The same codes over SMTP, for another provider; used when there is no `MAILGUN_API_KEY`. With neither, the codes only go to the backend's log. |
 | `GOOGLE_CLIENT_IDS` | Continue with Google (comma-separated list of every client id you use) |
-| `APPLE_CLIENT_IDS` | Continue with Apple |
+| `APPLE_CLIENT_IDS` | Continue with Apple (the iOS bundle id, `com.khelnabedu.app`) |
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Deleting an account also withdraws its Sign in with Apple access (`APPLE_PRIVATE_KEY` is the text of the .p8 key) |
 | `DELETED_KEEP_DAYS` | Days a deleted account's username, email, join date, Google or Apple sign-in id and the reports about it are kept (default 180, `0` keeps nothing). India's IT Rules 2021, rule 3(1)(h), ask intermediaries to keep registration details for 180 days, so take legal advice before setting it lower |
 | `TURN_URL`, `TURN_USER`, `TURN_PASS` | Voice relay; already set by `bootstrap.sh` |
 | `PUSH_URL` | Set to `off` to send no push notifications |
 
-The account deletion page that the store listings link to is `https://<your host>/delete-account`.
+The account deletion page that the store listings link to is `https://khelnabedu.com/delete-account`.
+
+For Google sign-in on the web, the OAuth web client also needs
+`https://khelnabedu.com` (no trailing slash) under **Authorised redirect URIs**.
 
 The web app's Google button also needs the web client id when it is built. Add
 it on GitHub as a repository **variable** (Settings > Secrets and variables >
 Actions > Variables) named `GOOGLE_CLIENT_ID_WEB`, then run the Deploy
 workflow again.
 
-The phone apps read `EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID` and
-`EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS` when they are built.
+The phone apps read `EXPO_PUBLIC_API_URL` (set it to `https://khelnabedu.com`),
+`EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID` and `EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS`
+when they are built.
 
 Facebook sign-in is switched off: its button was removed from the app. The
 backend still accepts it if `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET` are set.
@@ -99,7 +103,8 @@ either account. A privacy policy has to mention it.
 
 ## Limits of this setup
 
-- Voice in the browser needs HTTPS. `traefik-config.yaml` and the second
-  ingress in `k8s/ingress.yaml` ask Let's Encrypt for a certificate for the
-  host name written there; change it to your own domain when you have one.
+- Voice in the browser needs HTTPS. `k8s/domain.yaml` puts khelnabedu.com (and
+  `www`) on a Let's Encrypt certificate that Traefik renews by itself, and sends
+  plain HTTP there. The older `sslip.io` name keeps working through
+  `traefik-config.yaml` and the second ingress in `k8s/ingress.yaml`.
 - One server: Postgres and Redis each run as a single pod with no backups set up.

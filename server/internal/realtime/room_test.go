@@ -173,6 +173,100 @@ func TestSeatIsKeptForAnInvite(t *testing.T) {
 	}
 }
 
+// Company at the time of asking, or company that comes or goes afterwards,
+// changes nothing about the kept seat. Only the host's part moves on, once two
+// others are there to play.
+func TestSeatIsKeptWhateverTheCompanyDoes(t *testing.T) {
+	alive := func(string) bool { return true }
+	now := time.Now()
+	later := now.Add(2 * awayGrace)
+	asked := func() *RoomState {
+		r := &RoomState{ID: "HOLD2", GameID: "tictactoe"}
+		r.join(1, "asha", "instA", "c1")
+		r.join(2, "ravi", "instB", "c2")
+		r.holdFor(1, now)
+		// Something they do at the table afterwards does not end it.
+		if err := r.handle(1, "asha", inMsg{T: "here"}); err != nil {
+			t.Fatal(err)
+		}
+		if r.Holder != 1 {
+			t.Fatal("company they already had ended the wait")
+		}
+		return r
+	}
+	kept := func(r *RoomState, what string) {
+		t.Helper()
+		if r.member(1) == nil || r.Holder != 1 {
+			t.Fatalf("%s: the seat was not kept (holder %d, %d members)", what, r.Holder, len(r.Members))
+		}
+	}
+
+	r := asked()
+	r.drop(1, "c1")
+	r.sweep(alive, later)
+	kept(r, "company stayed")
+	if r.Host != 1 {
+		t.Fatalf("host %d: one other person cannot play alone", r.Host)
+	}
+	r.join(3, "meera", "instC", "c3")
+	r.sweep(alive, now.Add(awayGrace/2))
+	if r.Host != 1 {
+		t.Fatal("the host's part moved at once")
+	}
+	r.changed = false
+	r.sweep(alive, later)
+	kept(r, "the friend joined them")
+	if r.Host != 2 || !r.changed {
+		t.Fatalf("the two there cannot start: host %d, saved %v", r.Host, r.changed)
+	}
+	r.sweep(alive, now.Add(inviteGrace+time.Second))
+	if r.member(1) != nil || r.Holder != 0 {
+		t.Fatal("the seat was kept past its time")
+	}
+
+	r = asked()
+	r.remove(2)
+	r.drop(1, "c1")
+	r.sweep(alive, later)
+	kept(r, "company left")
+
+	// The friend who was asked arrives after the asker is alone and away.
+	r = asked()
+	r.remove(2)
+	r.drop(1, "c1")
+	r.join(3, "meera", "instC", "c3")
+	r.sweep(alive, later)
+	kept(r, "the friend arrived")
+	if r.Host != 1 {
+		t.Errorf("host %d, want still the asker", r.Host)
+	}
+
+	// Company whose phone had died is noticed only after the invite went.
+	r = asked()
+	r.drop(1, "c1")
+	r.sweep(alive, now.Add(awayGrace+time.Second))
+	kept(r, "a dead phone not yet noticed")
+	r.drop(2, "c2")
+	r.sweep(alive, later)
+	kept(r, "a dead phone noticed late")
+	if r.member(2) != nil {
+		t.Error("the dead phone kept its seat")
+	}
+
+	// Asking again once alone: their being seen with company ends it, as for
+	// anyone who asked alone.
+	r = asked()
+	r.remove(2)
+	r.holdFor(1, now)
+	r.join(3, "meera", "instC", "c3")
+	if err := r.handle(1, "asha", inMsg{T: "here"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.Holder != 0 {
+		t.Error("still holding once the friend was there")
+	}
+}
+
 // A running game waits for the one holding the table no longer than for anyone.
 func TestHeldSeatDoesNotStallAGame(t *testing.T) {
 	r := twoPlayerRoom(t)

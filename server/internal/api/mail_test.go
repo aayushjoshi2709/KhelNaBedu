@@ -2,12 +2,15 @@ package api
 
 import (
 	"bufio"
+	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeSMTP accepts one message and reports every line the client sent.
@@ -152,9 +155,162 @@ func TestValidEmailIsOneAddress(t *testing.T) {
 		"<victim@example.com>":      false,
 		"player@example.com,":       false,
 		"two@addresses@example.com": false,
+		"victim@example.com(1)":     false,
+		"(a)victim@example.com":     false,
+		`"victim"@example.com`:      false,
+		`vic\tim@example.com`:       false,
+		"a@[example.com]":           false,
+		"group:victim@example.com":  false,
+		"o'brien@example.com":       true,
+		"प्रिया@example.in":         true,
+		"a@b.co.in":                 true,
+		"victim@gmail.com.":         false, // the same inbox, spelled again
 	} {
 		if validEmail(email) != want {
 			t.Errorf("validEmail(%q) = %v", email, !want)
 		}
+	}
+}
+
+func TestMailbox(t *testing.T) {
+	for email, want := range map[string]string{
+		"Player@Example.com":      "player@example.com",
+		"player+one@example.com":  "player@example.com",
+		"p.l.a.y.e.r+x@gmail.com": "player@gmail.com",
+		"player@googlemail.com":   "player@gmail.com",
+		"first.last@example.com":  "first.last@example.com",
+		" spaced@example.com ":    "spaced@example.com",
+		"V.i_c-tim@proton.me":     "victim@proton.me",
+		"victim+1@protonmail.com": "victim@proton.me",
+		"vic-tim@pm.me":           "victim@proton.me",
+		"vic-tim@example.com":     "vic-tim@example.com",
+	} {
+		if got := mailbox(email); got != want {
+			t.Errorf("mailbox(%q) = %q, want %q", email, got, want)
+		}
+	}
+}
+
+// Every new code brings fresh guesses, so an inbox gets only so many a day, and
+// a refused request leaves the last code sent working.
+func TestCodesAreCappedPerInbox(t *testing.T) {
+	a := testApp(t)
+	t.Setenv("MAILGUN_API_KEY", "")
+	t.Setenv("SMTP_HOST", "")
+	ctx := t.Context()
+	name := fmt.Sprintf("cap%d", time.Now().UnixNano())
+	var id int64
+	if err := a.db.QueryRow(`INSERT INTO users (username, pass, email) VALUES ('capped', 'x', $1) RETURNING id`, name+"@example.com").Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(email string) error {
+		a.rdb.Del(ctx, fmt.Sprintf(keyResetGate, id)) // past the 30 second wait
+		return a.sendReset(ctx, id, email)
+	}
+	for i := range mailPerDay {
+		// A +tag is the same inbox.
+		if err := ask(fmt.Sprintf("%s+%d@example.com", name, i)); err != nil {
+			t.Fatalf("code %d: %v", i+1, err)
+		}
+	}
+	last := a.rdb.Get(ctx, fmt.Sprintf(keyReset, id)).Val()
+	if err := ask(name + "@example.com"); err != errMailLimit {
+		t.Fatalf("code %d: %v, want the limit", mailPerDay+1, err)
+	}
+	if now := a.rdb.Get(ctx, fmt.Sprintf(keyReset, id)).Val(); now != last || last == "" {
+		t.Errorf("the refused request changed the code: %q to %q", last, now)
+	}
+}
+
+// A send that fails must not use up the day's codes, or leave a code that
+// nobody was sent in place of the one they have.
+func TestFailedSendCostsNothing(t *testing.T) {
+	a := testApp(t)
+	up := true
+	mg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !up {
+			w.WriteHeader(500)
+		}
+	}))
+	defer mg.Close()
+	t.Setenv("MAILGUN_API_BASE", mg.URL)
+	t.Setenv("MAILGUN_API_KEY", "test-key")
+	t.Setenv("MAILGUN_DOMAIN", "mg.example.com")
+	ctx := t.Context()
+	email := fmt.Sprintf("down%d@example.com", time.Now().UnixNano())
+	const id = 4242
+	ask := func() error {
+		a.rdb.Del(ctx, fmt.Sprintf(keyResetGate, id))
+		return a.sendReset(ctx, id, email)
+	}
+	a.rdb.Del(ctx, fmt.Sprintf(keyReset, id))
+	if err := ask(); err != nil {
+		t.Fatal(err)
+	}
+	sent := a.rdb.Get(ctx, fmt.Sprintf(keyReset, id)).Val()
+	up = false
+	for range 2 * mailPerDay {
+		if err := ask(); err == nil || err == errMailLimit {
+			t.Fatalf("with the mail service down: %v", err)
+		}
+	}
+	if now := a.rdb.Get(ctx, fmt.Sprintf(keyReset, id)).Val(); sent == "" || now != sent {
+		t.Errorf("a failed send changed the code: %q to %q", sent, now)
+	}
+	up = true
+	for i := range mailPerDay - 1 { // one was sent before the failures
+		if err := ask(); err != nil {
+			t.Fatalf("code %d once the service is back: %v", i+2, err)
+		}
+	}
+	if err := ask(); err != errMailLimit {
+		t.Errorf("after %d sent: %v, want the limit", mailPerDay, err)
+	}
+}
+
+// Signing up with someone's address over and over must not stop them
+// resetting a password.
+func TestSignUpsDoNotUseUpResets(t *testing.T) {
+	a := testApp(t)
+	t.Setenv("MAILGUN_API_KEY", "")
+	t.Setenv("SMTP_HOST", "")
+	ctx := t.Context()
+	email := fmt.Sprintf("busy%d@example.com", time.Now().UnixNano())
+	for range mailPerDay {
+		if err := a.countMail(ctx, mailSignUp, email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := a.countMail(ctx, mailSignUp, email); err != errMailLimit {
+		t.Fatalf("sign-up codes past the day's count: %v", err)
+	}
+	if err := a.sendReset(ctx, 4243, email); err != nil {
+		t.Errorf("reset after the sign-up codes ran out: %v", err)
+	}
+	a.rdb.Del(ctx, fmt.Sprintf(keyResetGate, 4243))
+}
+
+// Sign-up says whether a code is on its way, so the app does not claim one is.
+func TestSignUpSaysWhenNoCodeWent(t *testing.T) {
+	a := testApp(t)
+	mg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+	}))
+	defer mg.Close()
+	t.Setenv("MAILGUN_API_BASE", mg.URL)
+	t.Setenv("MAILGUN_API_KEY", "test-key")
+	t.Setenv("MAILGUN_DOMAIN", "mg.example.com")
+	name := fmt.Sprintf("s%d", time.Now().UnixNano()%1e12)
+	w := httptest.NewRecorder()
+	a.register(w, httptest.NewRequest("POST", "/api/register",
+		strings.NewReader(`{"username":"`+name+`","password":"secret1","email":"`+name+`@example.com"}`)))
+	var out struct {
+		CodeSent *bool `json:"codeSent"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
+		t.Fatalf("sign-up: %d %v", w.Code, err)
+	}
+	if out.CodeSent == nil || *out.CodeSent {
+		t.Errorf("no email went, but codeSent is %v", out.CodeSent)
 	}
 }

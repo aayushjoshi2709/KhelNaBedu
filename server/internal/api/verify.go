@@ -27,9 +27,10 @@ const (
 	keyCodeGate = "gr:vcg:%d" // resend rate limit
 )
 
-// No comma, semicolon or angle bracket: a mail service reads those as a list or
-// a name, which would let one victim's address sign up any number of accounts.
-var emailRe = regexp.MustCompile(`^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]{2,}$`)
+// None of the characters a mail service may read as a list, a name or a
+// comment, and no dot at the end: those would let one victim's address sign up
+// any number of accounts.
+var emailRe = regexp.MustCompile(`^[^@\s,;:<>()\[\]"\\]+@[^@\s,;:<>()\[\]"\\]+\.[^@\s,;:<>()\[\]"\\.]{2,}$`)
 
 func validEmail(e string) bool { return len(e) <= 254 && emailRe.MatchString(e) }
 
@@ -51,14 +52,7 @@ func (a *App) sendCode(uid int64, email string) error {
 	if !ok {
 		return errTooSoon
 	}
-	code := newCode()
-	pipe := a.rdb.TxPipeline()
-	pipe.Set(ctx, fmt.Sprintf(keyCode, uid), code, codeTTL)
-	pipe.Del(ctx, fmt.Sprintf(keyCodeTry, uid))
-	if _, err := pipe.Exec(ctx); err != nil {
-		return err
-	}
-	return mailCode(email, code, "confirmation")
+	return a.sendNewCode(ctx, mailSignUp, email, fmt.Sprintf(keyCode, uid), fmt.Sprintf(keyCodeTry, uid), "confirmation")
 }
 
 var errTooSoon = fmt.Errorf("wait")
@@ -126,6 +120,8 @@ func (a *App) resendCode(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case errTooSoon:
 		fail(w, 429, "Wait a few seconds before asking again")
+	case errMailLimit:
+		fail(w, 429, "This email has had enough codes for today. Try again tomorrow")
 	default:
 		log.Printf("send code: %v", err)
 		fail(w, 502, "Could not send the email. Try again")

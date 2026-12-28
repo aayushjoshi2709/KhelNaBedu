@@ -36,14 +36,15 @@ type BtnProps = {
   big?: boolean;
   style?: StyleProp<ViewStyle>;
   icon?: IconName; // drawn in place of the label, which is then only read out
+  say?: string; // read out instead of the label; start it with the label's words
 };
 
-export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, big, style, icon }: BtnProps) {
+export function Btn({ label, onPress, kind = 'primary', disabled, busy, small, big, style, icon, say }: BtnProps) {
   const off = disabled || busy;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={say ?? label}
       hitSlop={small ? 6 : 2}
       onPressIn={haptic}
       onPress={onPress}

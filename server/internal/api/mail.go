@@ -2,6 +2,9 @@ package api
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +21,79 @@ import (
 // Outgoing email: the sign-up and password-reset codes.
 
 var mailHTTP = &http.Client{Timeout: 10 * time.Second}
+
+// A code email lands in someone's inbox and costs money, and anyone can ask for
+// one, so each inbox gets only so many a day. That also bounds how often a code
+// can be guessed: every new code brings fresh guesses (codeMaxTry), and without
+// this one could be had every half minute for as long as someone kept asking.
+// Sign-up and reset codes are counted apart, so that signing up with someone's
+// address cannot use up what they need to reset a password.
+const (
+	mailPerDay = 6
+	keyMailDay = "gr:mail:%s:%s" // kind, inbox
+	mailSignUp = "signup"
+	mailReset  = "reset"
+)
+
+var errMailLimit = errors.New("this inbox has had its codes for today")
+
+// mailbox is the inbox an address ends up in. A +tag reaches the same one;
+// Gmail also ignores dots, and Proton dots, hyphens and underscores.
+func mailbox(email string) string {
+	email = strings.ToLower(strings.TrimSpace(email))
+	local, domain, ok := strings.Cut(email, "@")
+	if !ok {
+		return email
+	}
+	local, _, _ = strings.Cut(local, "+")
+	switch domain {
+	case "gmail.com", "googlemail.com":
+		local, domain = strings.ReplaceAll(local, ".", ""), "gmail.com"
+	case "proton.me", "protonmail.com", "protonmail.ch", "pm.me":
+		local, domain = strings.NewReplacer(".", "", "-", "", "_", "").Replace(local), "proton.me"
+	}
+	return local + "@" + domain
+}
+
+func mailKey(kind, email string) string {
+	sum := sha256.Sum256([]byte(mailbox(email))) // no addresses in Redis keys
+	return fmt.Sprintf(keyMailDay, kind, hex.EncodeToString(sum[:]))
+}
+
+// countMail takes one of the day's code emails for this inbox. It is asked
+// before a code is made, so that a refusal leaves the last one sent working.
+func (a *App) countMail(ctx context.Context, kind, email string) error {
+	n, err := a.countTry(ctx, mailKey(kind, email), 24*time.Hour)
+	if err != nil {
+		return err
+	}
+	if n > mailPerDay {
+		return errMailLimit
+	}
+	return nil
+}
+
+// sendNewCode emails a new code and only then stores it, with fresh tries. If
+// the mail does not go, the day's count gets it back and the code sent before
+// still works.
+func (a *App) sendNewCode(ctx context.Context, kind, email, codeKey, tryKey, what string) error {
+	if err := a.countMail(ctx, kind, email); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx) // finish even if the one asking hangs up
+	code := newCode()
+	if err := mailCode(email, code, what); err != nil {
+		if e := a.rdb.Decr(ctx, mailKey(kind, email)).Err(); e != nil {
+			log.Printf("give back a code email: %v", e)
+		}
+		return err
+	}
+	pipe := a.rdb.TxPipeline()
+	pipe.Set(ctx, codeKey, code, codeTTL)
+	pipe.Del(ctx, tryKey)
+	_, err := pipe.Exec(ctx)
+	return err
+}
 
 // mailCode emails a code, through Mailgun's web API when MAILGUN_API_KEY is
 // set, else over SMTP when SMTP_HOST is. With neither it writes the code to

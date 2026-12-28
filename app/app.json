@@ -8,7 +8,7 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.example.khelnabedu",
+      "bundleIdentifier": "com.khelnabedu.app",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "KhelNaBedu uses the microphone so you can talk to other players at your table."
       },
@@ -22,7 +22,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.example.khelnabedu",
+      "package": "com.khelnabedu.app",
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",

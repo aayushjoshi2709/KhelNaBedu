@@ -18,7 +18,11 @@ type Friend struct {
 	Fav    bool   `json:"fav"`              // I marked them as a favourite
 	Streak int    `json:"streak,omitempty"` // days in a row we played together
 	Today  bool   `json:"today,omitempty"`  // we already played together today
-	Tie    string `json:"tie,omitempty"`    // recent players only: friend, sent, asked or ""
+	// When we last finished a game together (UTC), so that Home can name the
+	// friend played with most recently. A game played before we became
+	// friends counts too. Friends only.
+	LastPlay string `json:"lastPlay,omitempty"`
+	Tie      string `json:"tie,omitempty"` // recent players only: friend, sent, asked or ""
 	// Recent players only: I turned down their request, so the app never
 	// suggests adding them. Adding them by hand still works.
 	Declined bool `json:"declined,omitempty"`
@@ -41,8 +45,10 @@ func (a *App) friendList(me int64) (friendList, error) {
 	out := friendList{Friends: []Friend{}, Requests: []Friend{}, Sent: []Friend{}, Recent: []Friend{}}
 	rows, err := a.db.Query(`SELECT u.id, u.username, f.accepted, f.a = $1,
 		CASE WHEN f.a = $1 THEN f.fav_a ELSE f.fav_b END, f.streak, coalesce(f.last_play::text, ''), u.hidden,
-		NOT u.mute_invites AND EXISTS (SELECT 1 FROM devices d WHERE d.uid = u.id)
+		NOT u.mute_invites AND EXISTS (SELECT 1 FROM devices d WHERE d.uid = u.id),
+		coalesce(to_char(r.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '')
 		FROM friends f JOIN users u ON u.id = CASE WHEN f.a = $1 THEN f.b ELSE f.a END
+		LEFT JOIN recent r ON r.a = $1 AND r.b = u.id
 		WHERE (f.a = $1 OR f.b = $1) AND NOT (f.b = $1 AND NOT f.accepted AND
 			EXISTS (SELECT 1 FROM declines d WHERE d.a = $1 AND d.b = f.a))
 		ORDER BY lower(u.username) LIMIT 500`, me)
@@ -54,13 +60,14 @@ func (a *App) friendList(me int64) (friendList, error) {
 	for rows.Next() {
 		var f Friend
 		var accepted, mine bool
-		var last string
-		if rows.Scan(&f.ID, &f.Name, &accepted, &mine, &f.Fav, &f.Streak, &last, &f.hidden, &f.phone) != nil {
+		var last, met string
+		if rows.Scan(&f.ID, &f.Name, &accepted, &mine, &f.Fav, &f.Streak, &last, &f.hidden, &f.phone, &met) != nil {
 			continue
 		}
 		f.Streak, f.Today = shownStreak(f.Streak, last, day), last == day
 		switch {
 		case accepted:
+			f.LastPlay = met
 			out.Friends = append(out.Friends, f)
 		case mine:
 			out.Sent = append(out.Sent, f)

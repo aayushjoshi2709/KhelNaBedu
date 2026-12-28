@@ -1,5 +1,6 @@
 export type User = {
   id: number; name: string; wins: number; played: number; adFree: boolean; email?: string; verified?: boolean;
+  codeSent?: boolean; // only just after sign-up: whether its code could be emailed
   // Progress, worked out by the server (docs/ENGAGEMENT.md).
   coins?: number; frame?: string; freezes?: number;
   xp?: number; level?: number; levelAt?: number; nextAt?: number;
@@ -37,6 +38,7 @@ export type Friend = {
   fav?: boolean;
   streak?: number;
   today?: boolean;
+  lastPlay?: string; // when we last finished a game together (UTC); friends only
   tie?: 'friend' | 'sent' | 'asked' | '';
   declined?: boolean; // recent players only: I turned down their request
 };

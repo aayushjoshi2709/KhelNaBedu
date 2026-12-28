@@ -1,9 +1,10 @@
 import Constants from 'expo-constants';
 import { NativeModules, Platform } from 'react-native';
 
-// In production set EXPO_PUBLIC_API_URL to the load balancer's address. The
-// app never talks to a particular server instance.
-// In development it falls back to port 8080 on the machine running Expo.
+// The app never talks to a particular server instance. EXPO_PUBLIC_API_URL
+// picks the address; without it, a development build uses port 8080 on the
+// machine running Expo, and a release build for phones uses the live site.
+const LIVE_URL = 'https://khelnabedu.com';
 function devHost(): string {
   if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.hostname;
   // On a phone: the machine serving the JavaScript bundle (Expo, or Metro in a dev build).
@@ -15,7 +16,7 @@ function devHost(): string {
 // deploy/k8s/ingress.yaml), so it needs no configuration.
 const sameOrigin = Platform.OS === 'web' && !__DEV__ && typeof window !== 'undefined' ? window.location.origin : undefined;
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? sameOrigin ?? `http://${devHost()}:8080`).replace(/\/$/, '');
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? sameOrigin ?? (__DEV__ ? `http://${devHost()}:8080` : LIVE_URL)).replace(/\/$/, '');
 export const WS_URL = API_URL.replace(/^http/, 'ws');
 
 // AdMob ad unit ids. Unset means Google's test units are used.

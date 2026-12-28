@@ -24,6 +24,8 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(30);
   const [note, setNote] = useState('');
+  // true: just emailed. false: it could not be. Unknown after a reload or log in.
+  const [sent, setSent] = useState(user.codeSent);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -50,6 +52,7 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
     setNote('');
     try {
       await api('/api/verify/resend', {}, token);
+      setSent(true);
       setNote('We sent a new code.');
       setWait(30);
     } catch (e: any) {
@@ -63,9 +66,9 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
         <View style={s.box}>
           <View style={{ alignItems: 'center', gap: 12 }}>
             <IconTile icon="email-check-outline" tint={C.accent} size={64} />
-            <Text style={[ui.h1, { textAlign: 'center' }]}>Check your email</Text>
+            <Text style={[ui.h1, { textAlign: 'center' }]}>{sent ? 'Check your email' : 'Confirm your email'}</Text>
             <Text style={[ui.dim, { textAlign: 'center' }]}>
-              We sent a 6-digit code to{'\n'}
+              {sent ? 'We sent a 6-digit code to' : sent === false ? 'We could not send your code yet to' : 'Enter the 6-digit code for'}{'\n'}
               <Text style={{ color: C.text, fontWeight: '700' }}>{user.email}</Text>
             </Text>
           </View>

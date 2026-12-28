@@ -155,9 +155,7 @@ func (c *Client) invite(to int64, game string) error {
 // they drop.
 func (h *Hub) hold(room string, uid int64) {
 	h.update(room, func(r *RoomState) error {
-		if !r.Auto && r.member(uid) != nil {
-			r.Holder, r.HeldUntil, r.changed = uid, time.Now().Add(InviteTTL).UnixMilli(), true
-		}
+		r.holdFor(uid, time.Now())
 		return nil
 	})
 }

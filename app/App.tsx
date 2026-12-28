@@ -17,7 +17,7 @@ import { Conn } from './src/socket';
 import { Icon } from './src/icons';
 import { C, colorOf } from './src/theme';
 import { Avatar, Btn, Sheet, ui } from './src/ui';
-import type { ChatMsg, GameInfo, IceServer, Room as RoomT, User } from './src/types';
+import type { ChatMsg, FriendList, GameInfo, IceServer, Room as RoomT, User } from './src/types';
 
 // The whole app is dark. Tell the browser so, or the parts it draws itself
 // (scrollbars, the strip shown when a page is pulled past its end) stay white.
@@ -33,7 +33,11 @@ const DELETE_PAGE =
 
 export default function App() {
   const [booting, setBooting] = useState(true);
-  const [fontsReady] = useFonts({ Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold, Poppins_800ExtraBold });
+  const [fontsLoaded, fontError] = useFonts({ Poppins_400Regular, Poppins_500Medium, Poppins_600SemiBold, Poppins_700Bold, Poppins_800ExtraBold });
+  // A font that fails, or takes longer than the web loader waits (12 s), must not
+  // hold the app on its spinner: start in the system font. The browser still
+  // swaps Poppins in when the file arrives.
+  const fontsReady = fontsLoaded || !!fontError;
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [conn, setConn] = useState<Conn | null>(null);
@@ -44,8 +48,16 @@ export default function App() {
   const [ice, setIce] = useState<IceServer[]>([]);
   const [toast, setToast] = useState('');
   const [invite, setInvite] = useState<{ from: number; name: string; room: string; game?: string } | null>(null);
-  // Blocking someone drops an invite of theirs that has not been answered.
-  const dropInvite = (from: number) => setInvite((i) => (i?.from === from ? null : i));
+  // Home's friends list, kept while the player is at a table (Home is not drawn
+  // there), so that it comes back with its card at once.
+  const homeFriends = useRef<{ uid: number; list: FriendList } | null>(null);
+  // Blocking someone drops an invite of theirs that has not been answered, and
+  // takes them off the kept list.
+  const dropInvite = (from: number) => {
+    setInvite((i) => (i?.from === from ? null : i));
+    const k = homeFriends.current;
+    if (k) k.list = { ...k.list, friends: k.list.friends.filter((f) => f.id !== from), recent: k.list.recent?.filter((f) => f.id !== from) };
+  };
   const [paywall, setPaywall] = useState(false);
   const [elsewhere, setElsewhere] = useState(false); // this account was opened on another device
   const [attempt, setAttempt] = useState(0);
@@ -54,6 +66,10 @@ export default function App() {
   const verified = !!user && user.verified !== false;
   const seated = useRef(false);
   const rtcHandler = useRef<((from: number, data: any) => void) | null>(null);
+  // Friends asked to the table the player is at. Kept here: the server's answer
+  // to an invite that opens a table arrives before the table's screen is up.
+  const [asked, setAsked] = useState<number[]>([]);
+  const askedAt = useRef('');
 
   const notify = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
@@ -87,6 +103,14 @@ export default function App() {
     api<{ iceServers: IceServer[] }>('/api/config').then((c) => setIce(c.iceServers)).catch(() => {});
   }, [tries]);
 
+  // Ask again each time the table connection comes up. Opened with no network
+  // (sw.js serves the page then), the first request for these failed.
+  useEffect(() => {
+    if (!online) return;
+    api<GameInfo[]>('/api/games').then(setGames).catch(() => {});
+    api<{ iceServers: IceServer[] }>('/api/config').then((c) => setIce(c.iceServers)).catch(() => {});
+  }, [online]);
+
   // One socket for as long as we are logged in.
   useEffect(() => {
     if (!token || !verified || DELETE_PAGE) return;
@@ -97,10 +121,19 @@ export default function App() {
           case 'joined':
             seated.current = true;
             setChat(m.chat ?? []);
+            if (askedAt.current !== m.room) {
+              askedAt.current = m.room; // another table, nobody asked to it yet
+              setAsked([]);
+            }
             break;
           case 'room':
             if (!seated.current) break; // a late update for a table we already left
             setRoom((prev) => (!prev || prev.id !== m.room.id || m.room.v >= prev.v ? m.room : prev));
+            // Someone who has arrived has had their invite: if they leave, ask afresh.
+            setAsked((a) => {
+              const waiting = a.filter((id) => !m.room.members.some((x: { id: number }) => x.id === id));
+              return waiting.length === a.length ? a : waiting;
+            });
             break;
           case 'chat':
             setChat((prev) =>
@@ -128,6 +161,7 @@ export default function App() {
             accountGone.current(token);
             break;
           case 'invited':
+            setAsked((a) => (a.includes(m.to) ? a : [...a, m.to]));
             notify(m.push ? 'Invite sent. Stay here; they may not see it soon.' : 'Invite sent');
             break;
           case 'missed': // invited while away, and the table is gone
@@ -152,6 +186,8 @@ export default function App() {
       setRoom(null);
       setChat([]);
       setInvite(null); // one still waiting its turn belongs to this login
+      askedAt.current = '';
+      setAsked([]);
     };
   }, [token, verified, attempt]);
 
@@ -267,6 +303,7 @@ export default function App() {
         games={games}
         ice={ice}
         rtcHandler={rtcHandler}
+        asked={asked}
         onRemoveAds={() => setPaywall(true)}
         onBlocked={dropInvite}
         notify={notify}
@@ -287,6 +324,7 @@ export default function App() {
         onRemoveAds={() => setPaywall(true)}
         onBlocked={dropInvite}
         refreshUser={refreshUser}
+        kept={homeFriends}
       />
     );
   }

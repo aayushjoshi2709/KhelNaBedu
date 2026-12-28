@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
@@ -41,20 +42,20 @@ func (a *App) passwordForgot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if id, email, ok := a.findLogin(in.Login); ok && email != "" {
-		ctx := r.Context()
-		if fresh, _ := a.rdb.SetNX(ctx, fmt.Sprintf(keyResetGate, id), 1, codeResend).Result(); fresh {
-			code := newCode()
-			pipe := a.rdb.TxPipeline()
-			pipe.Set(ctx, fmt.Sprintf(keyReset, id), code, codeTTL)
-			pipe.Del(ctx, fmt.Sprintf(keyResetTry, id))
-			if _, err := pipe.Exec(ctx); err == nil {
-				if err := mailCode(email, code, "password reset"); err != nil {
-					log.Printf("send reset code: %v", err)
-				}
-			}
+		if err := a.sendReset(r.Context(), id, email); err != nil {
+			log.Printf("send reset code: %v", err)
 		}
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// sendReset emails a fresh reset code, unless one has only just gone or the
+// inbox has had its codes for the day.
+func (a *App) sendReset(ctx context.Context, id int64, email string) error {
+	if fresh, err := a.rdb.SetNX(ctx, fmt.Sprintf(keyResetGate, id), 1, codeResend).Result(); err != nil || !fresh {
+		return err
+	}
+	return a.sendNewCode(ctx, mailReset, email, fmt.Sprintf(keyReset, id), fmt.Sprintf(keyResetTry, id), "password reset")
 }
 
 func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {

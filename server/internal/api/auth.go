@@ -97,10 +97,13 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "That email already has an account. Log in instead")
 		return
 	}
+	sent := true
 	if err := a.sendCode(id, c.Email); err != nil {
 		log.Printf("send code: %v", err)
+		sent = false // the app must not say one is on its way
 	}
-	writeJSON(w, 200, map[string]any{"token": a.sign(id, c.Username), "user": User{ID: id, Name: c.Username, Email: c.Email, Level: 1, NextAt: 50}})
+	writeJSON(w, 200, map[string]any{"token": a.sign(id, c.Username), "codeSent": sent,
+		"user": User{ID: id, Name: c.Username, Email: c.Email, Level: 1, NextAt: 50}})
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {

@@ -88,8 +88,11 @@ type RoomState struct {
 
 	// Holder invited a friend who was not in the app. Until HeldUntil (unix
 	// ms) their seat, and so the table, outlasts their dropping.
-	Holder    int64 `json:"holder,omitempty"`
-	HeldUntil int64 `json:"heldUntil,omitempty"`
+	// AskedWithCompany: others were there when they asked, so being seen with
+	// company says nothing about the friend, and does not end the wait.
+	Holder           int64 `json:"holder,omitempty"`
+	HeldUntil        int64 `json:"heldUntil,omitempty"`
+	AskedWithCompany bool  `json:"askedWithCompany,omitempty"`
 
 	game    games.Game
 	changed bool
@@ -164,15 +167,34 @@ func (r *RoomState) held(now time.Time) bool {
 // company. A friend arriving is not enough: a phone that has just locked looks
 // connected until the server's read of it times out.
 func (r *RoomState) endWait() {
-	if h := r.member(r.Holder); h == nil || h.Away != 0 {
+	// Company they already had is not who they are waiting for.
+	if h := r.member(r.Holder); r.AskedWithCompany || h == nil || h.Away != 0 {
 		return
 	}
+	if r.company(r.Holder) {
+		r.Holder, r.HeldUntil, r.changed = 0, 0, true
+	}
+}
+
+// company says whether another person is at the table and not away.
+func (r *RoomState) company(id int64) bool {
 	for _, m := range r.Members {
-		if m.ID != r.Holder && m.Away == 0 && !m.Bot {
-			r.Holder, r.HeldUntil, r.changed = 0, 0, true
-			return
+		if m.ID != id && m.Away == 0 && !m.Bot {
+			return true
 		}
 	}
+	return false
+}
+
+// holdFor keeps the seat of someone who asked a friend who is not there to see
+// it, company or not: what company there is may leave, or may already be gone
+// without the server knowing.
+func (r *RoomState) holdFor(id int64, now time.Time) {
+	if r.Auto || r.member(id) == nil {
+		return
+	}
+	r.Holder, r.HeldUntil, r.changed = id, now.Add(InviteTTL).UnixMilli(), true
+	r.AskedWithCompany = r.company(id)
 }
 
 // grace is how long a member who dropped keeps their seat. A running game
@@ -397,6 +419,27 @@ func (r *RoomState) sweep(alive func(inst string) bool, now time.Time) {
 	}
 	for _, id := range gone {
 		r.remove(id)
+	}
+	r.passHost(now)
+}
+
+// passHost gives the host's part to someone who is there, once a host whose seat
+// is being kept has been gone as long as anyone else is waited for and at least
+// two others are there, enough to play without them. One friend waiting alone
+// does not take it, so the asker comes back to their own table.
+func (r *RoomState) passHost(now time.Time) {
+	h := r.member(r.Host)
+	if h == nil || h.ID != r.Holder || h.Away == 0 || now.UnixMilli()-h.Away <= awayGrace.Milliseconds() {
+		return
+	}
+	var there []int64
+	for _, m := range r.Members {
+		if m.Away == 0 && !m.Bot {
+			there = append(there, m.ID)
+		}
+	}
+	if len(there) >= 2 {
+		r.Host, r.changed = there[0], true
 	}
 }
 

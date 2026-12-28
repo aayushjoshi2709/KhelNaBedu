@@ -1,6 +1,6 @@
 import { createContext, useContext, type ComponentProps, type ComponentRef } from 'react';
 import {
-  StyleSheet, Text as RNText, TextInput as RNTextInput, type TextProps, type TextStyle,
+  Platform, StyleSheet, Text as RNText, TextInput as RNTextInput, type TextProps, type TextStyle,
 } from 'react-native';
 
 // One typeface for the whole app: Poppins, a clean geometric sans with strong
@@ -18,13 +18,14 @@ export const FONTS = {
   '900': 'Poppins_800ExtraBold',
 } as const;
 
+// On the web, text whose font has not arrived yet is set in the system's
+// sans-serif rather than the browser's default serif.
+const FALLBACK = Platform.OS === 'web' ? ', system-ui, sans-serif' : '';
+
 function family(weight: TextStyle['fontWeight']): string {
   const w = weight === 'bold' ? 700 : weight === 'normal' || weight == null ? 500 : Number(weight);
-  if (w >= 900) return FONTS['900'];
-  if (w >= 800) return FONTS['800'];
-  if (w >= 700) return FONTS['700'];
-  if (w >= 600) return FONTS['600'];
-  return FONTS['500'];
+  const step = w >= 900 ? '900' : w >= 800 ? '800' : w >= 700 ? '700' : w >= 600 ? '600' : '500';
+  return FONTS[step] + FALLBACK;
 }
 
 // Text inside Text takes its parent's font unless it sets a weight itself.

@@ -43,7 +43,7 @@ func TestDeleteRevokesApple(t *testing.T) {
 	t.Setenv("APPLE_PRIVATE_KEY", onOneLine)
 	t.Setenv("APPLE_TEAM_ID", "TEAM123456")
 	t.Setenv("APPLE_KEY_ID", "KEY1234567")
-	t.Setenv("APPLE_CLIENT_IDS", "com.example.khelnabedu")
+	t.Setenv("APPLE_CLIENT_IDS", "com.khelnabedu.app")
 
 	var mu sync.Mutex
 	var codes, revoked []string
@@ -109,7 +109,7 @@ func TestDeleteRevokesApple(t *testing.T) {
 
 	identityToken := func(sub string) string {
 		return signedJWT(t, appleSigns, "k1", map[string]any{"iss": "https://appleid.apple.com",
-			"aud": "com.example.khelnabedu", "sub": sub, "exp": time.Now().Add(time.Hour).Unix()})
+			"aud": "com.khelnabedu.app", "sub": sub, "exp": time.Now().Add(time.Hour).Unix()})
 	}
 	if _, info := a.as(t, amy, "GET", "/api/account/delete", nil); info["apple"] != true {
 		t.Errorf("with an Apple key the app should ask for Apple: %v", info)

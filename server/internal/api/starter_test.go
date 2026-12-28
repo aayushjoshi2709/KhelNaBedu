@@ -57,7 +57,7 @@ func TestAppleRevokeProblemIsNamed(t *testing.T) {
 	if got := AppleRevokeProblem(); got != "" || appleCanRevoke() {
 		t.Errorf("with Apple off: %q, %v", got, appleCanRevoke())
 	}
-	t.Setenv("APPLE_CLIENT_IDS", "com.example.khelnabedu")
+	t.Setenv("APPLE_CLIENT_IDS", "com.khelnabedu.app")
 	if got := AppleRevokeProblem(); got != "APPLE_TEAM_ID is not set" {
 		t.Errorf("no team: %q", got)
 	}

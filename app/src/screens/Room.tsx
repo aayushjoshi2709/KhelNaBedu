@@ -10,6 +10,7 @@ let gamesEnded = 0;
 import { GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
 import { Icon } from '../icons';
 import { useLayout } from '../layout';
+import { InviteSheet, invitable } from './InviteSheet';
 import { EMOJI, STICKERS, Sticker, chatPreview, stickerCode, stickerOf } from '../stickers';
 import { useCountdown } from '../games/shared';
 import type { Conn } from '../socket';
@@ -35,6 +36,7 @@ type Props = {
   games: GameInfo[];
   ice: IceServer[];
   rtcHandler: MutableRefObject<((from: number, data: any) => void) | null>;
+  asked: number[]; // friends invited to this table
   onRemoveAds: () => void;
   onBlocked: (id: number) => void;
   notify: (msg: string) => void;
@@ -42,7 +44,7 @@ type Props = {
 };
 
 
-export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, onRemoveAds, onBlocked, notify, refreshUser }: Props) {
+export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, asked, onRemoveAds, onBlocked, notify, refreshUser }: Props) {
   const { width } = useWindowDimensions();
   // The table gets a wider column on tablets and desktops, and the board is
   // also held to the window's height so it never runs off a short screen.
@@ -58,6 +60,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [pickOpen, setPickOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [who, setWho] = useState<Member | null>(null); // the member whose card is open
   const [blockAsk, setBlockAsk] = useState(false);
   const art = ART[Math.max(0, games.findIndex((x) => x.id === room.gameId)) % ART.length];
@@ -207,14 +210,14 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   };
 
   const over = !!g?.over;
-  // The end-of-game card offers to add the other player, so keep the friend
-  // list fresh while it shows: the other player may send a request meanwhile.
+  // A friends' table offers to invite whoever is free, and the end-of-game card
+  // offers to add the other player: keep the list fresh for both.
   useEffect(() => {
-    if (!over) return;
+    if (auto && !over) return;
     readFriends();
     const t = setInterval(readFriends, 6000);
     return () => clearInterval(t);
-  }, [over]);
+  }, [auto, over]);
   // What this game earned. The server saves it just after the game ends, so
   // ask a moment later. The reward shows once a game has been recorded for
   // this player since the game began. XP from anything else, such as a
@@ -349,6 +352,10 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
       notify(`Table code: ${room.id}`);
     }
   };
+  // With friends free to play, ask them by name; the code is for everyone else.
+  const free = invitable(fl.friends, room.members.map((m) => m.id));
+  const freeNow = free.find((f) => f.online);
+  const invite = () => (free.length ? setInviteOpen(true) : shareCode());
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -410,7 +417,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
             );
           })}
           {!auto && room.members.length < 8 && (
-            <Tap style={s.member} onPress={shareCode} accessibilityLabel="Invite a friend">
+            <Tap style={s.member} onPress={invite} accessibilityRole="button" accessibilityLabel="Invite a friend">
               <View style={s.invite}>
                 <Icon name="plus" size={20} color={C.dim} />
               </View>
@@ -602,7 +609,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                 {awayHost
                   ? `Waiting for ${awayHost.name} to come back.`
                   : info && present < info.min
-                  ? `${present} at the table. ${info.name} needs ${info.min}. Share code ${room.id} to bring a friend in.`
+                  ? `${present} at the table. ${info.name} needs ${info.min}. ${freeNow ? `${freeNow.name} is online now.` : `Share code ${room.id} to bring a friend in.`}`
                   : isHost
                     ? 'Everyone is here. Start when you are ready.'
                     : 'Waiting for the host to start.'}
@@ -614,7 +621,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         {isHost && !playing && info && (
           <View style={s.row}>
             {present < info.min ? (
-              <Btn big style={{ flex: 1 }} label="Invite a friend" onPress={shareCode} />
+              <Btn big style={{ flex: 1 }} label="Invite a friend" onPress={invite} />
             ) : (
               <Btn big style={{ flex: 1 }} label={g ? 'Play again' : `Start ${info.name}`} disabled={!online} onPress={() => conn.send({ t: 'start' })} />
             )}
@@ -720,6 +727,20 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         )}
       </View>
       {!user.adFree && !playing && <Banner onRemoveAds={onRemoveAds} />}
+
+      <InviteSheet
+        visible={inviteOpen}
+        onClose={() => setInviteOpen(false)}
+        friends={free}
+        sent={asked}
+        online={online}
+        onInvite={(id) => {
+          // Name the game only while it has a seat for them.
+          conn.send({ t: 'invite', to: id, game: info && present < info.max ? room.gameId : '' });
+          setInviteOpen(false); // the server's answer shows over the table
+        }}
+        onShare={() => shareCode().then(() => setInviteOpen(false))}
+      />
 
       <Sheet visible={pickOpen} onClose={() => setPickOpen(false)} tall>
         <Text style={ui.h1}>Pick a game</Text>

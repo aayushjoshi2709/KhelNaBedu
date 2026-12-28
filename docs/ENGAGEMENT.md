@@ -111,6 +111,12 @@ are the firmer ones.
 | Attention-capturing dark patterns are linked to worse wellbeing | arXiv 2303.00476, 2104.03010 | No fake scarcity, guilt messages or exits made hard | Rule |
 
 
+## Further ideas from the models above
+
+| Idea | Source | What it means here | Status |
+|---|---|---|---|
+| At a table that is a player short, asking a friend should take one tap | Fogg: when someone already wants to play, take steps out; *Hooked*: the invite is the trigger that brings the friend back | `Invite a friend` at a table lists the friends who can be asked now (online, or away with a phone to notify). Sharing the code stays for everyone else | Built: the list opens from the table's `Invite a friend` button and `+` tile when someone can be asked, names a friend who is online in the line under the game, and keeps the asker's seat for an away friend |
+
 ## Colour, mood and attention (27 December 2026)
 
 Five web searches, read as search summaries. The papers are the firm part;
@@ -165,6 +171,7 @@ the code and the rules.
 | Logs are to be kept 180 days in India; the server keeps no request or sign-in log | CERT-In Directions 2022, (iv) | Decide where logs are kept and for how long | Owner, with a lawyer |
 | From about May 2027, personal data and logs are to be kept a year or more, even after deletion | DPDP Rules 2025, 8(3) | Probably `DELETED_KEEP_DAYS` of 365 or more, and more kept; the scope is a lawyer's call | Owner, with a lawyer |
 | A deleted player's messages stay on an open table until it closes | Apple 5.1.1(v) help page | Remove them at once | Built: deleting an account takes its messages, the lines naming it, a table title carrying its name and its waiting invites away at once |
+| Friends are the ones who keep playing together, and people hold back from making the first move | Mason and Clauset 2013; Park et al. 2017; Aknin and Sandstrom 2024 (old friends, not a game) | When a friend is online and free, Home's main card names them with one button, `Invite to play`, and keeps `Play with someone new` under it. No study tests such a card, so it is a bet. `deploy/pairs.sql` only shows whether new pairs play again in their first week, so it cannot show what the card does for older friends | Built: Home names a friend who is online and free, favourite first and then the one played with most recently, with `Invite to play`; with no such friend the card offers someone new as before |
 | If ad removal is sold, a buyer must be able to get it back on a new account | Apple 3.1.1 | A restore step, before selling | Later |
 | India's data law treats under-18s as children; duties start about May 2027 | DPDP Act and Rules | 18+ or parental consent; the app asks no age today | Owner, with a lawyer |
 | Voice connects phone to phone, so each side can learn the other's network address | WebRTC behaviour | Relay-only voice at matched tables, which uses the server's bandwidth | Owner |

@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { InstallButton } from '../InstallButton';
 import { Text, TextInput, type InputRef } from '../text';
 import { api } from '../api';
 import { Reset } from './Reset';
@@ -75,8 +76,8 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
     setBusy(true);
     setError('');
     try {
-      const res = await api<{ token: string; user: User }>(`/api/${mode}`, reg ? { email: email.trim(), username: username.trim(), password } : { username: username.trim(), password });
-      onAuth(res.token, res.user);
+      const res = await api<{ token: string; user: User; codeSent?: boolean }>(`/api/${mode}`, reg ? { email: email.trim(), username: username.trim(), password } : { username: username.trim(), password });
+      onAuth(res.token, { ...res.user, codeSent: res.codeSent });
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -226,6 +227,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
               ? 'Signed up with Google or Apple and cannot sign in here? Use “Forgot password?” to set a password by email first.'
               : 'Free to play · No phone number needed'}
           </Text>
+          {!signInOnly && <InstallButton style={{ alignSelf: 'center' }} />}
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

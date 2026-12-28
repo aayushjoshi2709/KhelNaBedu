@@ -18,7 +18,7 @@ spec:
     additionalArguments:
       - "--certificatesresolvers.le.acme.tlschallenge=true"
       - "--certificatesresolvers.le.acme.storage=/data/acme.json"
-      # One certificate for the site's host name, asked for once here rather
-      # than by each route. Change the name when the site gets its own domain.
+      # The certificate for the sslip.io name, asked for once here rather than
+      # by each route. khelnabedu.com asks for its own in k8s/domain.yaml.
       - "--entrypoints.websecure.http.tls.certresolver=le"
       - "--entrypoints.websecure.http.tls.domains[0].main=72-61-171-53.sslip.io"

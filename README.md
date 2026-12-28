@@ -19,6 +19,16 @@ Voice and Google ads use native modules, so on a phone they need a development
 build (`npx expo run:android`), not Expo Go. In the browser, voice works and ads
 are labelled placeholders.
 
+### The web app is installable
+
+`app/public/` holds what makes it one: `manifest.json`, the icons, the page
+template and `sw.js`. In Chrome and Edge an `Install app` button shows on the
+sign-in and Home screens once the browser offers to install (after a click and
+about 30 seconds on the first visit). On an iPhone there is no button: use
+Share, then Add to Home Screen. `sw.js` is registered only in production
+builds; it fetches the page fresh when online, so a release shows on the next
+load, and keeps the app opening when there is no network.
+
 ### Android
 
 Needs Android Studio (its bundled Java 21 and the SDK). With an emulator or phone connected:
@@ -87,8 +97,9 @@ while the app is open.
 ## Email verification
 
 Sign-up needs an email. The server emails a 6-digit code (10 minutes, 5
-tries, resend after 30 seconds) and the account cannot open a table until it
-is confirmed. To send real email set `MAILGUN_API_KEY` (a Mailgun sending key)
+tries, resend after 30 seconds, at most 6 sign-up and 6 reset codes to one
+inbox a day) and the account cannot open a table until it is confirmed. To send
+real email set `MAILGUN_API_KEY` (a Mailgun sending key)
 and `MAILGUN_DOMAIN`, or, for another provider, `SMTP_HOST`, `SMTP_PORT` (587),
 `SMTP_USER`, `SMTP_PASS` and `SMTP_FROM`. With neither the code is only
 written to the server log, which is for development and must not ship.
@@ -103,8 +114,8 @@ off until its ids are set, and its button then says it is not set up yet.
 
 | Provider | Server | App |
 |---|---|---|
-| Google | `GOOGLE_CLIENT_IDS` (comma-separated: web, Android, iOS client ids) | `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB`, `_ANDROID`, `_IOS`; add the reversed iOS client id as a URL scheme in `app.json` |
-| Apple | `APPLE_CLIENT_IDS` (the iOS bundle id) | iOS only; needs the Sign in with Apple capability and a signing team |
+| Google | `GOOGLE_CLIENT_IDS` (comma-separated: web, Android, iOS client ids) | `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB`, `_ANDROID`, `_IOS`. Android: `app.config.js` registers the redirect scheme when `_ANDROID` is set at build time, and the Android client needs the custom URI scheme turned on under its Advanced settings (Google has it off for new clients) |
+| Apple | `APPLE_CLIENT_IDS` (the iOS bundle id, `com.khelnabedu.app`) | iOS only; needs the Sign in with Apple capability and a signing team |
 | Facebook | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `EXPO_PUBLIC_FACEBOOK_APP_ID`; add `fb<app id>` as a URL scheme in `app.json` |
 
 A Google or Apple sign-in whose verified email already has a confirmed

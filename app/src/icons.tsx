@@ -7,6 +7,11 @@ import { C } from './theme';
 // reactions, dice faces, game pieces.
 export type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
+// The icon font is asked for as the app starts: an icon drawn once the request
+// is under way shows when the file arrives, however late. Without this, one
+// drawn first and kept waiting past the web loader's 12 s stayed blank.
+MaterialCommunityIcons.loadFont().catch(() => {});
+
 export function Icon({ name, size = 22, color = C.text }: { name: IconName; size?: number; color?: string }) {
   return <MaterialCommunityIcons name={name} size={size} color={color} />;
 }
