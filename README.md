@@ -16,8 +16,9 @@ cd app && npx expo start --web
 ```
 
 Voice and Google ads use native modules, so on a phone they need a development
-build (`npx expo run:android`), not Expo Go. In the browser, voice works and ads
-are labelled placeholders.
+build (`npx expo run:android`), not Expo Go. In the browser, voice works. Ads
+are off unless the server is run with `ADS_ENABLED=1`, and on the development
+server they are labelled placeholders.
 
 ### The web app is installable
 
@@ -139,7 +140,16 @@ invite them. Invites only reach friends who have the app open.
 
 ## Ads
 
-A banner outside games, a short full-screen ad after a game, and a long
+Ads are switched off for now. The server's `ADS_ENABLED` (set in
+`deploy/k8s/server.yaml`; `1` switches them on) reaches the apps in
+`/api/config`, so switching them on needs a deploy. Phone apps built from this
+change on follow it without a new build; older builds ignore it and keep showing
+ads, so replace any that are installed. While ads are off there are no banners,
+full-screen ads or "Remove ads" offers, and the phone apps do not start Google's
+ad SDK. The website has no ad network yet, so it shows ads only on the
+development server, as placeholders, whatever the live server says.
+
+When on: a banner outside games, a short full-screen ad after a game, and a long
 full-screen ad after every third game (`LONG_AD_EVERY` in `Room.tsx`). On web
 the long ad is a placeholder with a 30-second countdown before Skip works. On
 phones it is an AdMob rewarded interstitial (`EXPO_PUBLIC_ADMOB_LONG_ANDROID`,
@@ -149,7 +159,9 @@ Accounts that paid to remove ads see none of these.
 
 ### iOS
 
-`cd app/ios && LANG=en_US.UTF-8 pod install`, then `npx expo run:ios`.
+`cd app/ios && LANG=en_US.UTF-8 pod install`, then `npx expo run:ios`. An `ios`
+folder made before a change to `app.json` keeps the old settings: run
+`npx expo prebuild -p ios` again first.
 Without the UTF-8 locale CocoaPods fails on this machine.
 
 ## Blocking and reports

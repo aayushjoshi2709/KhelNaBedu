@@ -888,9 +888,15 @@ func (c *Client) match(game string) {
 			pools = append(pools, games.All[i].ID)
 		}
 	}
+	// Asked from a table, "someone new" is never that one. Kept from the start:
+	// a try that fails has already left it.
+	from := c.room
 	for _, g := range pools {
 		ids, _ := c.hub.rdb.SRandMemberN(ctx, keyPool(g), 5).Result()
 		for _, id := range ids {
+			if id == from {
+				continue
+			}
 			err := c.enter(id)
 			if err == nil {
 				return

@@ -8,6 +8,30 @@ import type { GameProps } from './shared';
 // Games for getting to know someone. Nobody wins; the server marks them
 // `coop` and the table shows a shared result.
 
+// coopResult is that result, said at the top of the end card.
+export function coopResult(id: string, g: any, me: number, names: string[]): { title: string; line: string } {
+  if (id === 'vibe') {
+    const pct = (g.matches / g.total) * 100;
+    const two = me < 0 ? 'They' : 'You';
+    return {
+      title: `${g.matches} of ${g.total} the same`,
+      line: pct >= 75 ? `${two} think alike.` : pct >= 50 ? 'Plenty in common.' : 'Opposites make good stories.',
+    };
+  }
+  if (id === 'talk') return { title: 'That was fun', line: `${g.total} cards, one good conversation.` };
+  if (id === 'tod') {
+    const who = (p: number) => (p === me ? 'You' : names[p]);
+    // A line each, or for a big table one wrapped line, so that the reward
+    // below stays in view.
+    const line =
+      g.done.length > 4
+        ? `Done: ${g.done.map((n: number, p: number) => `${who(p)} ${n}`).join(' · ')}`
+        : g.done.map((n: number, p: number) => `${who(p)}: ${n} done`).join('\n');
+    return { title: 'That was fun', line };
+  }
+  return { title: 'That was fun', line: '' };
+}
+
 function Progress({ at, total }: { at: number; total: number }) {
   return (
     <View style={s.progress}>
@@ -18,23 +42,8 @@ function Progress({ at, total }: { at: number; total: number }) {
   );
 }
 
-export function vibeLine(g: any): string {
-  const pct = Math.round((g.matches / g.total) * 100);
-  if (pct >= 75) return `${pct}% match. You think alike.`;
-  if (pct >= 50) return `${pct}% match. Plenty in common.`;
-  return `${pct}% match. Opposites make good stories.`;
-}
-
 export function Vibe({ g, me, names, act }: GameProps) {
   const picked = me >= 0 && g.picked[me];
-  if (g.over) {
-    return (
-      <View style={[ui.card, s.center, { gap: 6, paddingVertical: 24 }]}>
-        <Text style={s.big}>{g.matches}/{g.total}</Text>
-        <Text style={[ui.body, { textAlign: 'center' }]}>{vibeLine(g)}</Text>
-      </View>
-    );
-  }
   return (
     <View style={{ gap: 16 }}>
       <Progress at={g.round} total={g.total} />
@@ -82,14 +91,6 @@ export function Vibe({ g, me, names, act }: GameProps) {
 export function Talk({ g, me, names, act }: GameProps) {
   const mine = g.turn === me;
   const levels = ['', 'Warm-up', 'Getting to know you', 'Real talk'];
-  if (g.over) {
-    return (
-      <View style={[ui.card, s.center, { gap: 6, paddingVertical: 24 }]}>
-        <Icon name="forum" size={44} color={C.info} />
-        <Text style={[ui.body, { textAlign: 'center' }]}>{g.total} cards, one good conversation.</Text>
-      </View>
-    );
-  }
   return (
     <View style={{ gap: 16 }}>
       <Progress at={g.round} total={g.total} />
@@ -110,18 +111,6 @@ export function Talk({ g, me, names, act }: GameProps) {
 export function ToD({ g, me, names, act }: GameProps) {
   const mine = g.turn === me;
   const who = mine ? 'You' : names[g.turn];
-  if (g.over) {
-    return (
-      <View style={[ui.card, s.center, { gap: 8, paddingVertical: 24 }]}>
-        <Icon name="drama-masks" size={44} color={C.accent} />
-        {g.done.map((n: number, p: number) => (
-          <Text key={p} style={ui.body}>
-            {p === me ? 'You' : names[p]}: {n} done
-          </Text>
-        ))}
-      </View>
-    );
-  }
   return (
     <View style={{ gap: 16 }}>
       <Progress at={g.round - 1} total={g.total} />
@@ -162,7 +151,6 @@ export function ToD({ g, me, names, act }: GameProps) {
 }
 
 const s = StyleSheet.create({
-  center: { alignItems: 'center' },
   progress: { flexDirection: 'row', gap: 4, justifyContent: 'center' },
   pip: { flex: 1, maxWidth: 28, height: 4, borderRadius: 2, backgroundColor: C.line },
   question: { color: C.text, fontSize: 24, fontWeight: '800', textAlign: 'center', marginVertical: 6 },
@@ -176,7 +164,6 @@ const s = StyleSheet.create({
   whoText: { color: '#14162b', fontWeight: '900', fontSize: 14 },
   hint: { color: C.dim, textAlign: 'center', fontSize: 16, fontWeight: '600', minHeight: 20 },
   tally: { color: C.mute, textAlign: 'center', fontSize: 14, fontWeight: '700' },
-  big: { color: C.accent, fontSize: 44, fontWeight: '900' },
   cardFace: {
     backgroundColor: C.cardHi, borderRadius: 20, borderWidth: 1.5, padding: 20, gap: 12, minHeight: 190, justifyContent: 'center',
     borderBottomWidth: 4,

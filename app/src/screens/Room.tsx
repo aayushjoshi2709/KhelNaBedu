@@ -8,6 +8,7 @@ import { Banner, showInterstitial, showLongAd } from '../ads';
 const LONG_AD_EVERY = 3;
 let gamesEnded = 0;
 import { GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
+import { coopResult } from '../games/social';
 import { Icon } from '../icons';
 import { useLayout } from '../layout';
 import { InviteSheet, invitable } from './InviteSheet';
@@ -17,11 +18,27 @@ import type { Conn } from '../socket';
 import { ART, ART_LINE, ON_ART, ON_ART_DIM, C, MAX_W, SEAT } from '../theme';
 import { api, within } from '../api';
 import type { ChatMsg, FriendList, GameInfo, IceServer, Member, Mission, Room as RoomT, User } from '../types';
-import { Avatar, BlockAsk, Btn, IconTile, Sheet, SheetClose, ui, ConnBar, Tap, holdPopups } from '../ui';
+import { Avatar, BlockAsk, Btn, IconTile, Sheet, SheetClose, ui, ConnBar, Tap, holdPopups, useReducedMotion } from '../ui';
 import { Voice, type IceConfig } from '../voice';
 
 // closest is the open mission that needs the least to finish.
 const closest = (ms: Mission[]) => ms.filter((m) => !m.done).sort((a, b) => a.goal - a.have - (b.goal - b.have))[0] ?? null;
+
+// justDone names what has been completed since `open` was read: getting
+// started as a whole once its steps have gone, or else the biggest open mission
+// that is now ticked. "Play a game" (today's, or the first ever) is left out:
+// any game ticks it, and the next step is worth more than hearing that.
+const justDone = (open: Mission[], now: Mission[]) => {
+  if (open.some((m) => m.start) && !now.some((m) => m.start)) return 'Getting started done';
+  const done = open
+    .filter((o) => o.id !== 'play' && o.id !== 'first' && now.some((m) => m.id === o.id && m.done))
+    .sort((a, b) => b.xp - a.xp)[0];
+  return done ? `Done: ${done.text}` : '';
+};
+
+// Games played on a board: the end card waits a moment on these, so that the
+// move that ended the game is seen where it was made.
+const BOARD_GAMES = ['tictactoe', 'connect4', 'reversi', 'dots', 'memory', 'snakes', 'ludo'];
 
 // Which SEAT colour each of the two players draws with on these boards.
 const BOARD_COLOURS: Record<string, number[]> = { connect4: [0, 2], tictactoe: [0, 3] };
@@ -37,6 +54,7 @@ type Props = {
   ice: IceServer[];
   rtcHandler: MutableRefObject<((from: number, data: any) => void) | null>;
   asked: number[]; // friends invited to this table
+  ads: boolean; // switched on, and this account has not paid to remove them
   onRemoveAds: () => void;
   onBlocked: (id: number) => void;
   notify: (msg: string) => void;
@@ -44,7 +62,7 @@ type Props = {
 };
 
 
-export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, asked, onRemoveAds, onBlocked, notify, refreshUser }: Props) {
+export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, asked, ads, onRemoveAds, onBlocked, notify, refreshUser }: Props) {
   const { width } = useWindowDimensions();
   // The table gets a wider column on tablets and desktops, and the board is
   // also held to the window's height so it never runs off a short screen.
@@ -90,7 +108,10 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const readSteps = () =>
     api<Mission[]>('/api/missions', undefined, token).then((ms) => {
       unpaidAdd.current = ms.find((m) => m.id === 'add' && !m.done) ?? unpaidAdd.current;
-      if (earnedNow.current) setNextUp(closest(ms));
+      if (earnedNow.current) {
+        setNextUp(closest(ms));
+        setFinished(justDone(openBefore.current, ms));
+      }
       return ms;
     });
   // Only the newest answer counts: a list asked for before a request was sent
@@ -107,6 +128,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         // getting-started step: say what it paid once the server confirms it.
         const pal = l.friends.find((f) => was.sent.some((x) => x.id === f.id));
         if (!pal) return;
+        setNewPals((ids) => [...ids, pal.id]);
         const open = unpaidAdd.current;
         readSteps()
           .then((ms) => {
@@ -129,6 +151,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     return api<FriendList>('/api/friends/add', { id }, token)
       .then((l) => {
         if (n === flAsk.current) setFl(l);
+        if (l.friends.some((f) => f.id === id)) setNewPals((ids) => [...ids, id]);
         // Accepting a request can finish a getting-started step, which pays
         // XP and changes which step comes next. Sending one pays nothing yet.
         if (l.xp) {
@@ -214,6 +237,17 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   };
 
   const over = !!g?.over;
+  const playing = !!g && !over;
+  // The end card. A board game holds it back a moment; a game found already
+  // over shows it at once.
+  const holds = BOARD_GAMES.includes(room.gameId);
+  const [raised, setRaised] = useState(over);
+  useEffect(() => {
+    if (!over) return setRaised(false);
+    const t = setTimeout(() => setRaised(true), holds ? 1500 : 0);
+    return () => clearTimeout(t);
+  }, [over]);
+  const ended = over && (raised || !holds);
   // A friends' table offers to invite whoever is free, and the end-of-game card
   // offers to add the other player: keep the list fresh for both.
   useEffect(() => {
@@ -227,18 +261,21 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   // this player since the game began. XP from anything else, such as a
   // friend accepting a request, is not this game's reward; someone watching
   // earns nothing; and a game nobody touched (room.idle) is not recorded.
-  // The count to beat is read again as each game starts, in case an earlier
-  // read was missed.
+  // The player as they stood before the game is read again as each one starts,
+  // in case an earlier read was missed: it tells what the game changed.
   useEffect(() => {
     if (!over) refreshUser();
   }, [over]);
-  const gamesBefore = useRef(user.games ?? 0);
+  const before = useRef(user);
   useEffect(() => {
-    if (!over) gamesBefore.current = user.games ?? 0;
-  }, [over, user.games]);
+    if (!over) before.current = user;
+  }, [over, user]);
   useEffect(() => {
     if (!over) return;
-    const a = setTimeout(refreshUser, 800);
+    const a = setTimeout(() => {
+      refreshUser();
+      readFriends(); // a run with a friend at the table has just grown
+    }, 800);
     // Once more, in case that first answer came before the result was saved.
     const b = setTimeout(() => {
       if (!earnedNow.current) refreshUser();
@@ -248,28 +285,75 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
       clearTimeout(b);
     };
   }, [over]);
-  const earned = over && me >= 0 && !room.idle && (user.games ?? 0) > gamesBefore.current;
+  const earned = over && me >= 0 && !room.idle && (user.games ?? 0) > (before.current.games ?? 0);
   const earnedNow = useRef(earned); // for answers that arrive later
   earnedNow.current = earned;
-  // The end of a game also shows what is closest: the level bar, and the
-  // open mission that needs the least to finish.
-  const [nextUp, setNextUp] = useState<Mission | null>(null);
+  // The best of what the game changed: a level reached, or one more day on the
+  // streak.
+  const levelled = earned && (user.level ?? 1) > (before.current.level ?? user.level ?? 1);
+  const longer = earned && (user.streak ?? 0) > (before.current.streak ?? 0);
+  // The run this game added to: the longest one with a friend who played it.
+  // A run that had already counted today is not this game's news.
+  const ranToday = useRef<number[]>([]); // friends, as the game went on
   useEffect(() => {
-    if (!earned) setNextUp(null);
-    // Read at the start too, so that a later change can be told apart.
+    if (!over) ranToday.current = fl.friends.filter((f) => f.today).map((f) => f.id);
+  }, [over, fl]);
+  const run = earned
+    ? fl.friends
+        .filter((f) => f.today && !ranToday.current.includes(f.id) && (f.streak ?? 0) >= 2 && room.players?.includes(f.id))
+        .sort((a, b) => b.streak! - a.streak!)[0]
+    : undefined;
+  // Who became a friend at this table since the game on it began.
+  const [newPals, setNewPals] = useState<number[]>([]);
+  // The end of a game also shows what it finished, or else what is closest:
+  // the level bar, and the open mission that needs the least to finish.
+  const [nextUp, setNextUp] = useState<Mission | null>(null);
+  const [finished, setFinished] = useState('');
+  const openBefore = useRef<Mission[]>([]); // open as the game started
+  const met = useRef<string[]>([]); // the others in the last game finished here
+  useEffect(() => {
+    if (!playing) return;
+    setNewPals([]);
+    openBefore.current = []; // if this read fails, nothing is announced
+    met.current = [];
+    readSteps()
+      .then((ms) => (openBefore.current = ms.filter((m) => !m.done)))
+      .catch(() => {});
+  }, [playing]);
+  useEffect(() => {
+    if (!earned) {
+      setNextUp(null);
+      setFinished('');
+    }
+    // Read before any game too, so that a later change can be told apart.
     readSteps().catch(() => {});
   }, [earned]);
-  // The reward lands with a little movement: the XP pill pops in and the
-  // level bar fills up to where the player now stands.
-  const pop = useRef(new Animated.Value(0)).current;
+  // A win, or a game played together, gets one small flourish on its icon.
+  // Then the reward lands: the XP pill pops in and the level bar fills from
+  // where it was. Someone who asked their device for less movement sees both
+  // as they end up.
+  const calm = useReducedMotion();
+  const cheers = ended && (!!g?.coop || !!g?.winners?.includes(me));
+  const cheer = useRef(new Animated.Value(over ? 1 : 0)).current;
   useEffect(() => {
-    if (!earned) return pop.setValue(0);
+    if (!cheers) return cheer.setValue(0);
+    if (calm || !sawPlay.current) return cheer.setValue(1);
+    Animated.timing(cheer, { toValue: 1, duration: 300, easing: Easing.out(Easing.back(2)), useNativeDriver: false }).start();
+  }, [cheers, calm]);
+  const pop = useRef(new Animated.Value(0)).current;
+  const paid = earned && ended;
+  useEffect(() => {
+    if (!paid) return pop.setValue(0);
+    if (calm) return pop.setValue(1);
     Animated.timing(pop, { toValue: 1, duration: 700, easing: Easing.out(Easing.back(1.6)), useNativeDriver: false }).start();
-  }, [earned]);
+  }, [paid, calm]);
   const span = Math.max(1, (user.nextAt ?? 1) - (user.levelAt ?? 0));
-  const levelPct = Math.min(100, Math.max(4, (((user.xp ?? 0) - (user.levelAt ?? 0)) / span) * 100));
-  // One full-screen ad after each finished game, unless the player paid: a
-  // short one, and every third time the long one. A game found already
+  const inLevel = (xp: number) => Math.min(100, Math.max(0, ((xp - (user.levelAt ?? 0)) / span) * 100));
+  // A new level shows the bar full; otherwise it grows by what this game paid.
+  const levelPct = levelled ? 100 : Math.max(4, inLevel(user.xp ?? 0));
+  const levelFrom = levelled ? 0 : Math.min(levelPct, inLevel((user.xp ?? 0) - (user.gain ?? 0)));
+  // While ads are on, one full-screen ad after each finished game: a short
+  // one, and every third time the long one. A game found already
   // finished on coming back to a table has had its ad.
   const sawPlay = useRef(!over);
   const adTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -286,7 +370,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     }
     // A game nobody touched did not count, and is not followed by an ad
     // either: there may be no one looking at the screen.
-    if (!sawPlay.current || user.adFree || (me >= 0 && room.idle)) return;
+    if (!sawPlay.current || !ads || (me >= 0 && room.idle)) return;
     // Wait long enough for the result and what it earned to be seen first.
     const t = setTimeout(() => {
       gamesEnded++;
@@ -297,6 +381,51 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     adTimer.current = t;
     return () => clearTimeout(t);
   }, [over]);
+
+  // The end card is at the top, wherever the player had scrolled to.
+  useEffect(() => {
+    if (!ended || !sawPlay.current) return;
+    // On the web a closed ad hands focus back to the square last played, which
+    // would scroll the card out of sight: let go of it first. A message being
+    // typed keeps its focus.
+    const focused = (globalThis as any).document?.activeElement;
+    if (focused && !/^(INPUT|TEXTAREA)$/.test(focused.tagName)) focused.blur?.();
+    mainScroll.current?.scrollTo({ y: 0, animated: !calm });
+  }, [ended]);
+
+  // A game that stops half way takes the board with it: say who stopped it. A
+  // player who was cut off cannot tell that from what comes back.
+  const running = useRef<{ id: number; name: string }[] | null>(null);
+  const dropped = useRef(false); // offline since the game was last seen running
+  useEffect(() => {
+    if (!online) dropped.current = true;
+  }, [online]);
+  // Who is in the game as it goes. After a cut-off the one on the table may be
+  // a new game, started without this player.
+  useEffect(() => {
+    if (!playing || !online) return;
+    if (dropped.current && me < 0 && running.current?.some((p) => p.id === user.id)) notify('The game ended while you were away');
+    running.current = (room.players ?? []).map((id, i) => ({ id, name: names[i] }));
+    dropped.current = false;
+  }, [room]);
+  useEffect(() => {
+    if (playing) return;
+    const was = running.current;
+    running.current = null;
+    if (!was || g) return; // it ran to its end
+    const gone = was.find((p) => p.id > 0 && !room.members.some((m) => m.id === p.id));
+    if (dropped.current) notify('The game ended while you were away');
+    else if (gone) notify(`${gone.name} left, so the game stopped`);
+    else if (!auto && !isHost) notify('The host ended the game');
+  }, [playing, !!g]);
+
+  // The other people in the last game finished here, for a word on the way out.
+  useEffect(() => {
+    if (!earned) return;
+    met.current = (room.players ?? [])
+      .filter((id) => id > 0 && id !== user.id)
+      .flatMap((id) => room.members.find((m) => m.id === id)?.name ?? []);
+  }, [earned]);
 
   useEffect(() => {
     if (chatOpen) setSeen(newest);
@@ -314,7 +443,6 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
     setDraft('');
   };
 
-  const playing = !!g && !g.over;
   // Rewards are for playing, and the server cannot see someone following a
   // game in which they have no turn to take (in Tambola every prize can go to
   // someone else first). So the first touch on the board in each game is
@@ -337,6 +465,20 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const myTurn = playing && g.turn === me;
   const won = !!g?.over && g.winners?.includes(me);
   const leave = () => conn.send({ t: 'leave' });
+  // Leaving after a game with someone ends on them, not on a blank cut. Offline
+  // nothing is sent, so nothing is said either.
+  const sayBye = () => {
+    const n = met.current;
+    if (!online || playing || !n.length) return;
+    const who =
+      n.length > 3 ? `${n[0]}, ${n[1]} and ${n.length - 2} others` : n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}` : n[0];
+    notify(`Good game with ${who}`);
+  };
+  const goodbye = () => {
+    sayBye();
+    leave();
+  };
+  const result = g?.over && g.coop ? coopResult(room.gameId, g, me, names) : null;
 
   const shareCode = async () => {
     const text = `Join my KhelNaBedu table with code ${room.id}`;
@@ -368,7 +510,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         <View style={s.header}>
           <Tap
             style={({ pressed }) => [s.back, pressed && { backgroundColor: C.hi }]}
-            onPress={() => (playing && me >= 0 ? setLeaveAsk(true) : leave())}
+            onPress={() => (playing && me >= 0 ? setLeaveAsk(true) : goodbye())}
             accessibilityLabel="Leave table">
             <Icon name="chevron-left" size={26} />
           </Tap>
@@ -437,16 +579,27 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
           contentContainerStyle={s.stage}>
           {g && View_ ? (
             <>
-              {g.over ? (
+              {ended ? (
                 <View style={[ui.card, s.result, (won || g.coop) && { borderColor: C.accent }]}>
                   {/* A win gets the brightest, fullest colour on the screen; a loss stays calm. */}
                   <View style={[s.verdict, (won || g.coop) && { backgroundColor: ART[0] }]}>
-                    <Icon
-                      name={g.coop ? 'hand-clap' : !g.winners?.length ? 'handshake' : won ? 'trophy' : 'flag-checkered'}
-                      size={48}
-                      color={won || g.coop ? C.accent : C.dim}
-                    />
-                    <Text style={[ui.h1, { textAlign: 'center' }, (won || g.coop) && { color: ON_ART }]}>{g.coop ? 'That was fun' : status}</Text>
+                    <Animated.View style={cheers && { transform: [{ scale: cheer.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1] }) }] }}>
+                      <Icon
+                        name={g.coop ? 'hand-clap' : !g.winners?.length ? 'handshake' : won ? 'trophy' : 'flag-checkered'}
+                        size={48}
+                        color={won || g.coop ? C.accent : C.dim}
+                      />
+                    </Animated.View>
+                    <Text style={[ui.h1, { textAlign: 'center' }, (won || g.coop) && { color: ON_ART }]}>{result ? result.title : status}</Text>
+                    {!!result?.line && <Text style={[s.verdictLine, { color: ON_ART }]}>{result.line}</Text>}
+                    {!!run && (
+                      <View style={s.run}>
+                        <Icon name="account-multiple" size={16} color={C.accent} />
+                        <Text style={[s.runText, (won || g.coop) && { color: ON_ART }]}>
+                          {run.streak} day streak with {run.name}
+                        </Text>
+                      </View>
+                    )}
                   </View>
                   {earned && (
                     <View style={s.earned}>
@@ -457,13 +610,35 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                       <Text style={s.lucky}>+{user.gain} coins</Text>
                       {!!user.bonus && <Text style={s.lucky}>Lucky bonus +{user.bonus}</Text>}
                       <View style={s.lvlTrack}>
-                        <Animated.View style={[s.lvlFill, { width: pop.interpolate({ inputRange: [0, 1], outputRange: ['0%', `${levelPct}%`], extrapolate: 'clamp' }) }]} />
+                        <Animated.View style={[s.lvlFill, { width: pop.interpolate({ inputRange: [0, 1], outputRange: [`${levelFrom}%`, `${levelPct}%`], extrapolate: 'clamp' }) }]} />
                       </View>
-                      <Text style={ui.dim}>
-                        {(user.nextAt ?? 0) - (user.xp ?? 0)} XP to level {(user.level ?? 1) + 1}
-                        {user.streak ? ` · ${user.streak} day streak` : ''}
-                      </Text>
-                      {nextUp && (
+                      {/* What the bar counts, or the level it has just reached; then
+                          the streak, on the day it grows. */}
+                      {levelled ? (
+                        <View style={s.news}>
+                          <Icon name="arrow-up-circle" size={18} color={C.accent} />
+                          <Text style={s.newsText}>You reached level {user.level}</Text>
+                        </View>
+                      ) : (
+                        <Text style={ui.dim}>
+                          {(user.nextAt ?? 0) - (user.xp ?? 0)} XP to level {(user.level ?? 1) + 1}
+                          {!longer && user.streak ? ` · ${user.streak} day streak` : ''}
+                        </Text>
+                      )}
+                      {longer && (
+                        <View style={s.news}>
+                          <Icon name="fire" size={18} color={C.accent} />
+                          <Text style={s.newsText}>{user.streak === 1 ? 'Your streak starts today' : `Day ${user.streak} of your streak`}</Text>
+                        </View>
+                      )}
+                      {finished ? (
+                        <View style={s.nextUp}>
+                          <Icon name="check-circle" size={16} color={C.accent} />
+                          <Text style={s.nextUpText} numberOfLines={2}>
+                            {finished}
+                          </Text>
+                        </View>
+                      ) : nextUp && (
                         <View style={s.nextUp}>
                           <Icon name="target" size={16} color={C.dim} />
                           <Text style={s.nextUpText} numberOfLines={2}>
@@ -476,21 +651,8 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   )}
                   {auto ? (
                     <>
-                      {room.startAt ? (
-                        <Btn
-                          big
-                          style={{ alignSelf: 'stretch' }}
-                          disabled={!online || !!meIn?.ready}
-                          label={meIn?.ready ? `Starting in ${startsIn}s` : `Next game · ${startsIn}s`}
-                          onPress={nextGame}
-                        />
-                      ) : room.rest ? (
-                        // Nobody touched that game, so the table waits to be asked.
-                        <>
-                          <Text style={ui.dim}>Ready when you are.</Text>
-                          <Btn big style={{ alignSelf: 'stretch' }} disabled={!online} label="Next game" onPress={nextGame} />
-                        </>
-                      ) : room.hold ? (
+                      {/* The next game's button sits under the card, always in reach. */}
+                      {room.startAt || room.rest ? null : room.hold ? (
                         <Text style={ui.dim}>Next game in a moment…</Text>
                       ) : (
                         <Text style={ui.dim}>Waiting for another player…</Text>
@@ -510,7 +672,10 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                         label={!room.solo ? 'New game with someone new' : nextUp?.id === 'meet' ? 'Find someone to play with' : 'Try a different game'}
                         onPress={() => {
                           clearTimeout(adTimer.current); // the last game's ad must not open on the next
-                          if (!room.solo) return conn.send({ t: 'quick' });
+                          if (!room.solo) {
+                            sayBye();
+                            return conn.send({ t: 'quick' });
+                          }
                           if (nextUp?.id === 'meet') return conn.send({ t: 'match', game: 'vibe' });
                           const pool = games.filter((x) => x.id !== room.gameId && !SOCIAL.includes(x.id));
                           conn.send({ t: 'solo', game: pool[Math.floor(Math.random() * pool.length)]?.id ?? room.gameId });
@@ -538,6 +703,14 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                         />
                       ),
                     )}
+                  {room.members
+                    .filter((m) => newPals.includes(m.id))
+                    .map((m) => (
+                      <View key={`p${m.id}`} style={s.news}>
+                        <Icon name="account-check" size={18} color={C.accent} />
+                        <Text style={s.newsText}>You and {m.name} are friends now</Text>
+                      </View>
+                    ))}
                 </View>
               ) : (
                 <View style={s.statusRow}>
@@ -549,7 +722,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   </View>
                   {!!status && (
                     <View style={[s.status, myTurn && { backgroundColor: C.accent }]}>
-                      {!myTurn && g.turn >= 0 && <View style={[s.dot, { backgroundColor: SEAT[colourOf(g.turn) % SEAT.length] }]} />}
+                      {!myTurn && !g.over && g.turn >= 0 && <View style={[s.dot, { backgroundColor: SEAT[colourOf(g.turn) % SEAT.length] }]} />}
                       <Text style={[s.statusText, myTurn && { color: C.onAccent }]} numberOfLines={1}>
                         {status}
                       </Text>
@@ -557,9 +730,12 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   )}
                 </View>
               )}
-              <View onStartShouldSetResponderCapture={touched}>
-                <View_ g={g} me={me} names={names} act={(data) => conn.send({ t: 'act', data })} width={inner} />
-              </View>
+              {/* A game nobody wins shows all of its result on the card. */}
+              {!(g.over && g.coop) && (
+                <View onStartShouldSetResponderCapture={touched}>
+                  <View_ g={g} me={me} names={names} act={(data) => conn.send({ t: 'act', data })} width={inner} />
+                </View>
+              )}
               {isHost && playing && <Btn kind="text" small label="End game" onPress={() => conn.send({ t: 'stop' })} />}
             </>
           ) : auto ? (
@@ -622,7 +798,8 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
           )}
         </ScrollView>
 
-        {isHost && !playing && info && (
+        {/* Held back with the end card, so the move that won stays in view. */}
+        {isHost && !playing && (!over || ended) && info && (
           <View style={s.row}>
             {present < info.min ? (
               <Btn big style={{ flex: 1 }} label="Invite a friend" onPress={invite} />
@@ -630,6 +807,19 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
               <Btn big style={{ flex: 1 }} label={g ? 'Play again' : `Start ${info.name}`} disabled={!online} onPress={() => conn.send({ t: 'start' })} />
             )}
             {g && <Btn big kind="ghost" label="Change game" disabled={!online} onPress={() => conn.send({ t: 'stop' })} />}
+          </View>
+        )}
+        {auto && ended && (!!room.startAt || !!room.rest) && (
+          // Against the computer there is no chat bar under it: keep it clear
+          // of the screen's edge and of a banner.
+          <View style={[s.row, room.solo && { paddingBottom: 8 }]}>
+            <Btn
+              big
+              style={{ flex: 1 }}
+              disabled={!online || (!!room.startAt && !!meIn?.ready)}
+              label={!room.startAt ? 'Next game' : meIn?.ready ? `Starting in ${startsIn}s` : `Next game · ${startsIn}s`}
+              onPress={nextGame}
+            />
           </View>
         )}
 
@@ -730,7 +920,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
           </>
         )}
       </View>
-      {!user.adFree && !playing && <Banner onRemoveAds={onRemoveAds} />}
+      {ads && !playing && (!over || ended) && <Banner onRemoveAds={onRemoveAds} />}
 
       <InviteSheet
         visible={inviteOpen}
@@ -907,6 +1097,11 @@ const s = StyleSheet.create({
   nextUpText: { flex: 1, color: C.text, fontSize: 14, fontWeight: '700' },
   nextUpXp: { color: C.dim, fontSize: 14, fontWeight: '800' }, // an offer, so not the yellow of what was earned
   lucky: { color: C.accent, fontSize: 14, fontWeight: '800' },
+  verdictLine: { fontSize: 16, fontWeight: '600', textAlign: 'center' },
+  run: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  runText: { color: C.text, fontSize: 14, fontWeight: '800', flexShrink: 1 },
+  news: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
+  newsText: { color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
   cover: { borderRadius: 24, padding: 24, alignItems: 'center', gap: 8, overflow: 'hidden', borderWidth: 1, borderColor: ART_LINE, marginTop: 8 },
   coverMark: { position: 'absolute', right: -40, bottom: -40 },

@@ -70,7 +70,7 @@ export function TimeBar({ left, total }: { left: number; total: number }) {
 
 export function statusLine(g: any, me: number, names: string[]): string {
   if (g.over) {
-    if (!g.winners.length) return "It's a draw";
+    if (!g.winners.length) return g.scores?.every((s: number) => !s) ? 'No points this time' : "It's a draw";
     if (g.winners.includes(me)) return g.winners.length > 1 ? 'You tied for first!' : 'You won!';
     return `${g.winners.map((w: number) => names[w]).join(' & ')} won`;
   }

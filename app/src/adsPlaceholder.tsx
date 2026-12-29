@@ -4,9 +4,11 @@ import { Text } from './text';
 import { C } from './theme';
 import { holdPopups } from './ui';
 
-// Stand-ins shown where Google ads cannot run: the web build and Expo Go.
-// They are labelled as placeholders and earn nothing; they exist so the ad
-// slots and the remove-ads flow can be tried without a native build.
+// Stand-ins shown where Google ads cannot run: the web development server and
+// Expo Go, while ads are switched on (the published web app shows none; see
+// canShowAds in ads.tsx). They are labelled as placeholders and earn nothing;
+// they exist so the ad slots and the remove-ads flow can be tried without a
+// native build.
 
 let open: ((done: () => void, long: boolean) => void) | null = null;
 

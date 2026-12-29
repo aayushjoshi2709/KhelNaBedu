@@ -7,6 +7,12 @@ import {
   requestPlaceholderLongAd,
 } from './adsPlaceholder';
 
+// The web has no ad network yet (AdSense is not wired in), so the published
+// site draws none even while ads are switched on. The development server shows
+// the placeholders, to try the slots.
+export const canShowAds = __DEV__;
+// Nothing to start on the web: the placeholders are plain views.
+export const startAds = () => Promise.resolve();
 export const Banner = PlaceholderBanner;
 export const InterstitialHost = PlaceholderInterstitialHost;
 export const showInterstitial = requestPlaceholderInterstitial;

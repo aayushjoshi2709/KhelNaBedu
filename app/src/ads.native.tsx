@@ -13,19 +13,36 @@ import {
 // or release build; in Expo Go it is missing and placeholders are used.
 // Until your own ad unit ids are configured, Google's test units are served.
 let gma: any = null;
-let started: Promise<unknown> = Promise.resolve();
 try {
   gma = require('react-native-google-mobile-ads');
-  const ads = gma.default();
-  // Nothing rated above "teen" (which leaves out gambling and adult ads):
-  // the app does not ask anyone's age.
-  started = ads
-    .setRequestConfiguration({ maxAdContentRating: gma.MaxAdContentRating.T })
-    .catch(() => {})
-    .then(() => ads.initialize())
-    .catch(() => {});
+  gma.default(); // throws where the native module is missing
 } catch {
   gma = null;
+}
+
+export const canShowAds = true;
+
+let started: Promise<unknown> | null = null;
+
+// Starts Google's SDK and loads the first full-screen ads. Called only once ads
+// are to be shown, so while they are switched off none is asked for. Draw a
+// Banner only after it resolves, so the rating limit below covers that too.
+export function startAds(): Promise<unknown> {
+  if (!gma) return Promise.resolve();
+  if (!started) {
+    const ads = gma.default();
+    // Nothing rated above "teen" (which leaves out gambling and adult ads):
+    // the app does not ask anyone's age.
+    const chain: Promise<unknown> = ads
+      .setRequestConfiguration({ maxAdContentRating: gma.MaxAdContentRating.T })
+      .catch(() => {})
+      .then(() => ads.initialize())
+      .catch(() => {});
+    chain.then(preload);
+    chain.then(preloadLong);
+    started = chain;
+  }
+  return started;
 }
 
 let ready: any = null;
@@ -36,7 +53,6 @@ function preload() {
   ad.addAdEventListener(gma.AdEventType.LOADED, () => (ready = ad));
   ad.load();
 }
-started.then(preload);
 
 // Shows a loaded full-screen ad and resolves once it is gone, however that
 // happens. Pop-ups that open by themselves wait for it (see holdPopups).
@@ -85,7 +101,6 @@ function preloadLong() {
   ad.addAdEventListener(gma.RewardedAdEventType.LOADED, () => (readyLong = ad));
   ad.load();
 }
-started.then(preloadLong);
 
 export function showLongAd(onShow?: () => void): Promise<void> {
   if (!gma) return requestPlaceholderLongAd(onShow);

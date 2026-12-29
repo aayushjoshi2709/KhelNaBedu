@@ -1,9 +1,21 @@
 import { createContext, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from './text';
 import { Icon, type IconName } from './icons';
 import { ART, C, FRAMES, MAX_W } from './theme';
 import { useLayout } from './layout';
+
+// useReducedMotion is whether the person has asked their device for less
+// movement. Nothing that only decorates should move then.
+export function useReducedMotion() {
+  const [less, setLess] = useState(false);
+  useEffect(() => {
+    AccessibilityInfo.isReduceMotionEnabled().then(setLess).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setLess);
+    return () => sub?.remove();
+  }, []);
+  return less;
+}
 
 // A short tick on Android when something is pressed. iOS has no short
 // vibration without a native module, and the web has none at all.

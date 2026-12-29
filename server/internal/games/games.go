@@ -117,11 +117,15 @@ func (b *Base) check(p int) error {
 	return nil
 }
 
-// top returns every player tied for the highest score.
+// top returns every player tied for the highest score, and nobody when no
+// one scored: a game without a point has no winner.
 func top(scores []int) []int {
-	best, out := -1<<31, []int{}
+	best, out := 0, []int{}
 	for _, s := range scores {
 		best = max(best, s)
+	}
+	if best == 0 {
+		return out
 	}
 	for i, s := range scores {
 		if s == best {
@@ -177,9 +181,10 @@ type Connect4 struct {
 	Base
 	Board [42]int `json:"board"`
 	Last  int     `json:"last"`
+	Line  []int   `json:"line"` // the discs in a row that won, for the board to show
 }
 
-func newConnect4(n int) Game { return &Connect4{Base: newBase(n), Last: -1} }
+func newConnect4(n int) Game { return &Connect4{Base: newBase(n), Last: -1, Line: []int{}} }
 
 func (g *Connect4) Act(p int, raw json.RawMessage) error {
 	var a struct{ C int }
@@ -194,19 +199,25 @@ func (g *Connect4) Act(p int, raw json.RawMessage) error {
 		row--
 	}
 	g.Board[row*7+a.C], g.Last = p+1, row*7+a.C
+	// One disc can finish two rows at once: all of them are kept.
+	won := []int{}
 	for _, d := range [4][2]int{{0, 1}, {1, 0}, {1, 1}, {1, -1}} {
-		count := 1
+		run := []int{}
 		for _, sign := range [2]int{1, -1} {
 			r, c := row+d[0]*sign, a.C+d[1]*sign
 			for r >= 0 && r < 6 && c >= 0 && c < 7 && g.Board[r*7+c] == p+1 {
-				count++
+				run = append(run, r*7+c)
 				r, c = r+d[0]*sign, c+d[1]*sign
 			}
 		}
-		if count >= 4 {
-			g.finish(p)
-			return nil
+		if len(run) >= 3 {
+			won = append(won, run...)
 		}
+	}
+	if len(won) > 0 {
+		g.Line = append(won, g.Last)
+		g.finish(p)
+		return nil
 	}
 	for c := 0; c < 7; c++ {
 		if g.Board[c] == 0 {

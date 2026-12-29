@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"slices"
 	"testing"
 	"time"
 )
@@ -45,6 +46,43 @@ func TestConnect4VerticalWin(t *testing.T) {
 	if !g.Done() || g.Winners()[0] != 0 {
 		t.Fatalf("want player 0 to win, got %v", g.Winners())
 	}
+	// The four discs that won are named for the board to show.
+	if got := g.(*Connect4).Line; !slices.Equal(sorted(got), []int{14, 21, 28, 35}) {
+		t.Fatalf("winning line %v", got)
+	}
+}
+
+// One disc that finishes two rows names every disc of both.
+func TestConnect4TwoRowsAtOnce(t *testing.T) {
+	g := newConnect4(2).(*Connect4)
+	// Player 0 holds three of the third row up and three of column 3, so a
+	// disc dropped there completes both.
+	for _, i := range []int{14, 15, 16, 24, 31, 38} {
+		g.Board[i] = 1
+	}
+	for _, i := range []int{21, 22, 23, 28, 29, 30, 35, 36, 37} {
+		g.Board[i] = 2
+	}
+	act(t, g, 0, `{"c":3}`)
+	if !g.Done() || !slices.Equal(sorted(g.Line), []int{14, 15, 16, 17, 24, 31, 38}) {
+		t.Fatalf("done=%v line %v", g.Done(), g.Line)
+	}
+}
+
+// A game in which nobody scores has no winner.
+func TestNoWinnerWithoutAPoint(t *testing.T) {
+	if w := top([]int{0, 0}); len(w) != 0 {
+		t.Fatalf("winners at zero: %v", w)
+	}
+	if w := top([]int{0, 3, 3}); !slices.Equal(w, []int{1, 2}) {
+		t.Fatalf("want a shared win, got %v", w)
+	}
+}
+
+func sorted(a []int) []int {
+	out := slices.Clone(a)
+	slices.Sort(out)
+	return out
 }
 
 func TestReversiOpening(t *testing.T) {

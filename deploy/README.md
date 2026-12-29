@@ -80,6 +80,16 @@ iOS `EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS`.
 Facebook sign-in is switched off: its button was removed from the app. The
 backend still accepts it if `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET` are set.
 
+## Ads
+
+Ads are switched off. To switch them on, set `ADS_ENABLED` to `"1"` in
+`k8s/server.yaml`, commit and push. It is set there, so a key of the same name
+in `khelnabedu-optional` does nothing. Phone apps built from this change on pick
+it up at their next start or reconnect, with no new build; older builds ignore
+the switch and keep showing ads. Build your AdMob IDs in first (see
+`docs/GOOGLE_SETUP.md`), or the phones show Google's test ads. The website shows
+no ads until an ad network is added to it, whatever the switch says.
+
 ## Voice relay
 
 Phones that cannot reach each other directly send their audio through coturn

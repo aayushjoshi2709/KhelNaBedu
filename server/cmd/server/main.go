@@ -11,6 +11,7 @@
 //	TURN_SECRET    the relay's secret (coturn --static-auth-secret), used to
 //	               give each signed-in player a short-lived login for it
 //	DEV_PURCHASES  set to 1 to grant purchases without store verification
+//	ADS_ENABLED    set to 1 to show ads in the phone apps (default off)
 //	DELETED_KEEP_DAYS  how long sign-up details of a deleted account are
 //	                   kept (default 180, 0 keeps none)
 package main

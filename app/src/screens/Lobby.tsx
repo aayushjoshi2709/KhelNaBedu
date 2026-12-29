@@ -24,6 +24,7 @@ type Props = {
   games: GameInfo[];
   onLogout: () => void;
   onDeleted: () => void; // the account was deleted from Me
+  ads: boolean; // switched on, and this account has not paid to remove them
   onRemoveAds: () => void;
   onBlocked: (id: number) => void;
   refreshUser: () => void;
@@ -47,7 +48,7 @@ const TABS: { id: Tab; icon: IconName; on: IconName; label: string }[] = [
 //   Friends - people you added, who is online, requests
 //   Tables - join people who are already waiting
 //   Me     - stats, leaderboard, remove ads, log out
-export function Lobby({ user, token, conn, notify, online, games, onLogout, onDeleted, onRemoveAds, onBlocked, refreshUser, kept }: Props) {
+export function Lobby({ user, token, conn, notify, online, games, onLogout, onDeleted, ads, onRemoveAds, onBlocked, refreshUser, kept }: Props) {
   const [tab, setTab] = useState<Tab>('home');
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [roomsReady, setRoomsReady] = useState(false); // first fetch finished
@@ -991,7 +992,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onDe
             </View>
 
             <Text style={[ui.caption, s.section]}>Account</Text>
-            {!user.adFree && (
+            {ads && (
               <Tap style={({ pressed }) => [s.listRow, pressed && s.pressed]} onPress={onRemoveAds}>
                 <IconTile fill icon="advertisements-off" tint={ART[2]} size={40} />
                 <View style={{ flex: 1 }}>
@@ -1039,7 +1040,7 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onDe
           <Btn label="Add a friend" kind={fl.requests.length > 0 ? 'ghost' : 'primary'} onPress={() => setAddOpen(true)} />
         </View>
       )}
-      {!user.adFree && <Banner onRemoveAds={onRemoveAds} />}
+      {ads && <Banner onRemoveAds={onRemoveAds} />}
 
       </View>
       {!L.wide && tabsEl}

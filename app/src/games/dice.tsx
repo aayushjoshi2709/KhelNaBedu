@@ -159,7 +159,8 @@ export function Ludo({ g, me, names, act, width }: GameProps) {
     }
   }
 
-  const note = { nomove: 'No move possible', capture: 'Captured! Roll again', home: 'Token home! Roll again' }[g.msg as string];
+  // Nothing is left to roll once the game is over, so nothing asks for it.
+  const note = g.over ? undefined : { nomove: 'No move possible', capture: 'Captured! Roll again', home: 'Token home! Roll again' }[g.msg as string];
   return (
     <View style={{ gap: 12 }}>
       <View style={{ width: size, height: size, alignSelf: 'center', backgroundColor: C.card, borderRadius: 6, overflow: 'hidden' }}>

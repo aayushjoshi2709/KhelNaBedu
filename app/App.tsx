@@ -5,7 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, StatusBar as RNStatusBar, StyleSheet, View } from 'react-native';
 import { Text } from './src/text';
-import { InterstitialHost } from './src/ads';
+import { canShowAds, InterstitialHost, startAds } from './src/ads';
 import { api } from './src/api';
 import { Paywall } from './src/Paywall';
 import { Auth } from './src/screens/Auth';
@@ -60,6 +60,8 @@ export default function App() {
     if (k) k.list = { ...k.list, friends: k.list.friends.filter((f) => f.id !== from), recent: k.list.recent?.filter((f) => f.id !== from) };
   };
   const [paywall, setPaywall] = useState(false);
+  const [adsSwitch, setAdsSwitch] = useState(false); // the server's, see /api/config
+  const [adsStarted, setAdsStarted] = useState(false);
   const [elsewhere, setElsewhere] = useState(false); // this account was opened on another device
   const [attempt, setAttempt] = useState(0);
   const [unreached, setUnreached] = useState(false);
@@ -78,6 +80,17 @@ export default function App() {
     const t = setTimeout(() => setToast(''), 2500);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // What the server sets for every app: the voice servers to try, and whether
+  // there are ads. They stay off until it says otherwise, so a slow or failed
+  // request never shows one.
+  const readConfig = () =>
+    api<{ iceServers: IceServer[]; ads?: boolean }>('/api/config')
+      .then((c) => {
+        setIce(c.iceServers);
+        setAdsSwitch(c.ads === true);
+      })
+      .catch(() => {});
 
   // Restore the saved login.
   useEffect(() => {
@@ -101,7 +114,7 @@ export default function App() {
       setBooting(false);
     })();
     api<GameInfo[]>('/api/games').then(setGames).catch(() => notify('Cannot reach the server'));
-    api<{ iceServers: IceServer[] }>('/api/config').then((c) => setIce(c.iceServers)).catch(() => {});
+    readConfig();
   }, [tries]);
 
   // Ask again each time the table connection comes up. Opened with no network
@@ -109,8 +122,16 @@ export default function App() {
   useEffect(() => {
     if (!online) return;
     api<GameInfo[]>('/api/games').then(setGames).catch(() => {});
-    api<{ iceServers: IceServer[] }>('/api/config').then((c) => setIce(c.iceServers)).catch(() => {});
+    readConfig();
   }, [online]);
+
+  // Ads need the server's switch and an account that has not paid to remove
+  // them. Nothing is drawn until the phone apps have started Google's SDK.
+  const adsWanted = canShowAds && adsSwitch && !!user && !user.adFree;
+  useEffect(() => {
+    if (adsWanted) startAds().then(() => setAdsStarted(true));
+  }, [adsWanted]);
+  const ads = adsWanted && adsStarted;
 
   // One socket for as long as we are logged in.
   useEffect(() => {
@@ -307,6 +328,7 @@ export default function App() {
         ice={ice}
         rtcHandler={rtcHandler}
         asked={asked}
+        ads={ads}
         onRemoveAds={() => setPaywall(true)}
         onBlocked={dropInvite}
         notify={notify}
@@ -324,6 +346,7 @@ export default function App() {
         games={games}
         onLogout={logout}
         onDeleted={() => accountGone.current(token)}
+        ads={ads}
         onRemoveAds={() => setPaywall(true)}
         onBlocked={dropInvite}
         refreshUser={refreshUser}
@@ -368,7 +391,7 @@ export default function App() {
       {user && token && !DELETE_PAGE && (
         <>
           <Paywall visible={paywall} token={token} onClose={() => setPaywall(false)} onBought={setUser} />
-          {!user.adFree && <InterstitialHost onRemoveAds={() => setPaywall(true)} />}
+          {ads && <InterstitialHost onRemoveAds={() => setPaywall(true)} />}
         </>
       )}
     </View>

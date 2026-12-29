@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -149,12 +150,22 @@ func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "ok", "instance": a.hub.Inst()})
 }
 
-// config tells clients how to set up voice. Phones on mobile data usually
-// cannot reach each other directly, so production needs a TURN relay. Anyone
-// may ask, but only a signed-in player is given a login for it (see turn.go).
+// adsOn is the switch for ads in the apps: off unless ADS_ENABLED says
+// otherwise. The apps ask when they start and on reconnect, so switching ads on
+// needs no new build of them. The published web app has no ad network and draws
+// none either way.
+func adsOn() bool {
+	on, _ := strconv.ParseBool(os.Getenv("ADS_ENABLED"))
+	return on
+}
+
+// config tells clients which optional parts are on and how to set up voice.
+// Phones on mobile data usually cannot reach each other directly, so production
+// needs a TURN relay. Anyone may ask, but only a signed-in player is given a
+// login for it (see turn.go).
 func (a *App) config(w http.ResponseWriter, r *http.Request) {
 	ice := []map[string]any{{"urls": env("STUN_URL", "stun:stun.l.google.com:19302")}}
-	out := map[string]any{"signIn": append([]string{}, oauthProviders()...), "keepDays": keepDays()}
+	out := map[string]any{"signIn": append([]string{}, oauthProviders()...), "keepDays": keepDays(), "ads": adsOn()}
 	if relay, ok := a.relay(r); ok {
 		ice = append(ice, relay)
 		out["turnTtl"] = int(turnTTL / time.Second) // seconds the login lasts

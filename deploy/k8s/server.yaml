@@ -24,6 +24,9 @@ spec:
           env:
             - { name: PORT, value: "8080" }
             - { name: REDIS_URL, value: "redis://redis:6379/0" }
+            # Ads in the phone apps: "1" shows them, "0" hides them. The
+            # website has no ad network yet and shows none either way.
+            - { name: ADS_ENABLED, value: "0" }
             - name: DATABASE_URL
               valueFrom: { secretKeyRef: { name: khelnabedu, key: DATABASE_URL } }
             - name: JWT_SECRET

@@ -11,7 +11,7 @@ sign-in screen of a release build has been tried.
 | | Web (khelnabedu.com) | Android |
 |---|---|---|
 | Google sign-in | Code is ready. Needs a client ID | Google's own account sheet. Needs the same web client ID, plus an Android client in Google Cloud |
-| Google ads | None. Shows placeholders, including a 30 s fake ad every third game | AdMob is wired with Google's sample IDs (test ads) |
+| Google ads | None, and no placeholders on the published site | Switched off (`ADS_ENABLED` on the server). AdMob is wired with Google's sample IDs, so test ads show when on |
 | Build | Built and published on every push to `main` | Built by hand, see below |
 
 ## Your steps, in order
@@ -76,8 +76,8 @@ Use one Google account for everything (Cloud, AdMob, AdSense, Play).
 
 15. AdMob does not serve websites. Apply at
     [adsense.google.com](https://adsense.google.com) for `khelnabedu.com` after
-    the privacy pages are up and the placeholders are gone. It takes days to
-    weeks, and a site that is mostly a sign-in screen may be refused.
+    the privacy pages are up. It takes days to weeks, and a site that is mostly
+    a sign-in screen may be refused.
     Full-screen ads in a web game also need Google's "H5 Games Ads", which it
     may refuse.
 
@@ -87,6 +87,9 @@ Google posts a PIN to your address at US$10 and pays to your bank from US$100.
 
 ## Code Claude still has to do
 
+Ads are switched off (`ADS_ENABLED` in `deploy/k8s/server.yaml`). Items 1 and 4,
+and your AdMob IDs in the build, come before switching them on.
+
 1. The long ad is a "rewarded interstitial" with no intro screen or reward,
    which AdMob does not allow. **No AdMob format can force 30 seconds.** Choose:
    a normal skippable full-screen ad, or an opt-in ad that pays coins.
@@ -95,7 +98,7 @@ Google posts a PIN to your address at US$10 and pays to your bank from US$100.
    see reports (Play requires this for apps with chat).
 4. Hide "Remove ads ₹99": the server refuses every purchase today.
 5. Add `app-ads.txt` with your AdMob publisher line.
-6. Web: hide the placeholders now; add AdSense once approved.
+6. Web: add AdSense once approved. Until then the published site shows no ads.
 7. The Google button needs Google's standard multicolour G.
 
 ## Build commands

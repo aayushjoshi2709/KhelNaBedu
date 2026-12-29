@@ -1,7 +1,7 @@
 import { Tap } from '../ui';
 import { View } from 'react-native';
 import { Text } from '../text';
-import { C, SEAT } from '../theme';
+import { ART, C, SEAT } from '../theme';
 import { Scores, type GameProps } from './shared';
 
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
@@ -20,9 +20,10 @@ export function TicTacToe({ g, me, act, width }: GameProps) {
           style={[
             { width: cell, height: cell, borderWidth: 1, borderColor: C.line, backgroundColor: C.card },
             center,
-            g.line.includes(i) && { backgroundColor: C.cardHi },
+            // The row that won is filled, so that it is seen at a glance.
+            g.line.includes(i) && { backgroundColor: ART[0] },
           ]}>
-          <Text style={{ fontSize: cell * 0.55, fontWeight: '900', color: v === 1 ? SEAT[0] : SEAT[3] }}>
+          <Text style={{ fontSize: cell * 0.55, fontWeight: '900', color: g.line.includes(i) ? '#fff' : v === 1 ? SEAT[0] : SEAT[3] }}>
             {v === 1 ? '✕' : v === 2 ? '◯' : ''}
           </Text>
         </Tap>
@@ -41,13 +42,16 @@ export function Connect4({ g, me, act, width }: GameProps) {
         <Tap key={c} disabled={!mine || g.board[c] !== 0} onPress={() => act({ c })}>
           {[0, 1, 2, 3, 4, 5].map((r) => {
             const v = g.board[r * 7 + c];
+            // Once a row wins, its discs are ringed and the others step back.
+            const won = !!g.line?.includes(r * 7 + c);
             return (
               <View key={r} style={[{ width: cell, height: cell }, center]}>
                 <View
                   style={{
                     width: cell * 0.8, height: cell * 0.8, borderRadius: cell,
                     backgroundColor: v === 1 ? SEAT[0] : v === 2 ? SEAT[2] : C.bg,
-                    borderWidth: g.last === r * 7 + c ? 3 : 0, borderColor: '#fff',
+                    borderWidth: won || (!g.line?.length && g.last === r * 7 + c) ? 3 : 0, borderColor: '#fff',
+                    opacity: g.line?.length && v && !won ? 0.35 : 1,
                   }}
                 />
               </View>
