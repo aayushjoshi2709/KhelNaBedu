@@ -894,6 +894,61 @@ func TestAwaySeatIsNotGivenToAComputerPlayer(t *testing.T) {
 	}
 }
 
+// No computer player sits down to a conversation game: a lone player waits for
+// a person.
+func TestConversationGamesWaitForAPerson(t *testing.T) {
+	for game := range games.NoSolo {
+		r := &RoomState{ID: "TALK1", GameID: game, Auto: true, Open: true, Members: []*Member{}, Chat: []ChatMsg{}}
+		now := time.Now()
+		r.join(1, "asha", "i1", "c1")
+		for range 3 {
+			r.step(now)
+			now = now.Add(botWait + time.Second)
+		}
+		if len(r.Members) != 1 || r.FillAt != 0 || r.StartAt != 0 || !r.Open {
+			t.Fatalf("%s: a lone player should wait for a person, not a computer: members=%d fillAt=%d startAt=%d open=%v", game, len(r.Members), r.FillAt, r.StartAt, r.Open)
+		}
+		r.join(2, "ravi", "i1", "c2")
+		r.step(now)
+		if r.StartAt == 0 {
+			t.Fatalf("%s: a second person should start the countdown", game)
+		}
+	}
+}
+
+// A lone player at a conversation table who is not looking (their app or tab is
+// in the background) must not be found by newcomers: no computer player will
+// fill the seat, and they would wait on someone who never answers.
+func TestConversationTableNobodyIsLookingAt(t *testing.T) {
+	for _, game := range []string{"vibe", "ludo"} {
+		r := &RoomState{ID: "BG1", GameID: game, Auto: true, Members: []*Member{}, Chat: []ChatMsg{}}
+		now := time.Now()
+		r.join(1, "asha", "i1", "c1")
+		r.member(1).Bg = true
+		r.step(now)
+		if open := game == "ludo"; r.Open != open {
+			t.Fatalf("%s with its player in the background: open=%v, want %v", game, r.Open, open)
+		}
+		r.member(1).Bg = false
+		r.step(now)
+		if !r.Open {
+			t.Fatalf("%s: offered again once they are back", game)
+		}
+	}
+}
+
+// A table kept from before the rule may still hold a computer player.
+func TestComputerPlayerLeavesConversationTable(t *testing.T) {
+	r := &RoomState{ID: "OLD1", GameID: "vibe", Auto: true, Members: []*Member{}, Chat: []ChatMsg{}}
+	now := time.Now()
+	r.join(1, "asha", "i1", "c1")
+	r.addBot()
+	r.step(now)
+	if len(r.Members) != 1 || r.Members[0].Bot || r.StartAt != 0 || !r.Open {
+		t.Fatalf("the computer player should be gone: members=%d startAt=%d open=%v", len(r.Members), r.StartAt, r.Open)
+	}
+}
+
 // At a solo table the person being away must not bring more computer players
 // in, or start a game between computer players only.
 func TestSoloTableWaitsForItsPerson(t *testing.T) {

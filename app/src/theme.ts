@@ -15,7 +15,6 @@ export const C = {
   card: '#1D1830', // surface 1
   cardHi: '#292144', // surface 2
   hi: '#382D5C', // pressed, selected
-  edge: '#0A0713', // darker bottom edge that lifts a card off the page
   line: '#342B55',
   lineHi: '#4C4078',
   text: '#FAF6FF',

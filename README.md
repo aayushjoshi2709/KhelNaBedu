@@ -1,6 +1,7 @@
 # KhelNaBedu
 
-Game rooms with accounts, live voice and chat, and eleven games.
+Game rooms with accounts, live voice and chat, and fourteen games, eleven of them
+playable with no network.
 
 - `server/` Go backend
 - `app/` React Native (Expo) client for Android, iOS and web
@@ -76,7 +77,9 @@ set per game (`gr:mm:<game>`), so matching works across instances.
 If a player is still short of opponents after 6 seconds, computer players take
 the empty seats (`server/internal/realtime/bots.go`). They are labelled BOT in the app, play
 legal but simple moves, leave when the last person leaves, and games against
-them do not count on the leaderboard.
+them do not count on the leaderboard. None sits down to the three conversation
+games: their tables wait for a person, and after the same 6 seconds the app
+offers a lone player a game of Quick Ludo instead.
 
 ## Play with computer
 
@@ -84,6 +87,27 @@ Every game except the three conversation games has "Play with computer". It
 opens a solo table (`Solo` in `server/internal/realtime/room.go`): a bot sits down immediately,
 nobody else can join, and it is never listed or matched. Bots pick random
 legal moves; results against bots are not counted.
+
+## Play offline
+
+The same eleven games can be played with no network, against the computer or by
+passing one phone round, for any number of players the game seats (Tambola: up
+to four tickets on one phone). Quiz Rush and Word Scramble are taken in turns
+on one phone. A game's sheet on the Games tab, the "No connection" bar (at a
+table, when no game is in play) and the "Cannot reach the server" screen lead
+there. Nothing is sent to the server, so offline games add no XP and do not
+count on the leaderboard. Signing in the first time still needs a connection.
+
+## One set of rules
+
+Each game is written once, in `app/src/rules/`. The app runs it for offline
+play; the server runs the same code to check every move at its tables, through
+a JavaScript interpreter written in Go
+([goja](https://github.com/dop251/goja)). `npm run rules` (in `app/`) packages
+it as `server/internal/games/rules.gen.js`, which is committed, so the server
+builds without Node. Run it after changing a rule: `npm test` fails until you
+do, and so does `go test -count=1 ./...` (without `-count=1`, Go may repeat an
+old pass, as the rules live outside its module).
 
 ## Friends
 
@@ -187,7 +211,7 @@ server/
   cmd/server/         entry point: reads the environment, connects, serves
   internal/api/       HTTP routes, accounts, friends, rewards, push, database schema
   internal/realtime/  tables, live connections, presence, computer players
-  internal/games/     the rules of each game, no network or database
+  internal/games/     runs the app's game rules (see "One set of rules"), no network or database
   scripts/            end-to-end test
 ```
 
@@ -196,11 +220,12 @@ server/
 ## Tests
 
 ```bash
-cd server && go test ./...
+(cd app && npm test)
+cd server && go test -count=1 ./...
 go build -o /tmp/gameroom ./cmd/server && node scripts/e2e.mjs /tmp/gameroom
 ```
 
-The second command starts three instances and checks cross-instance play,
+The first tests the game rules, and that the server has a current copy of them. The last command starts three instances and checks cross-instance play,
 scale-down and a crash. It uses Redis database 9.
 
 ## Not done yet
@@ -217,6 +242,7 @@ scale-down and a crash. It uses Redis database 9.
 
 ## Adding a game
 
-1. Server: add a type in `server/internal/games/` implementing `Game`, and list it in `All`.
-   Keep hidden state in a field tagged `json:"secret"`.
-2. App: add a component in `app/src/games/` and register it in `index.tsx`.
+1. Rules: add it in `app/src/rules/` (a `Rules` object, and an entry in `CATALOG`
+   and `RULES` in `index.ts`). Keep what players must not see under `secret`.
+2. Board: add a component in `app/src/games/` and register it in `index.tsx`.
+3. `npm run rules` in `app/`, and restart the server. The server needs no change.

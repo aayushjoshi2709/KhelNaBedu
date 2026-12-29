@@ -1,15 +1,19 @@
 import { useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { C } from '../theme';
 import type { User } from '../types';
-import { Btn, IconTile, ui } from '../ui';
+import { Btn, IconTile, ShowToggle, ui, useAndroidBack } from '../ui';
 
 // Forgot password: ask for the username or email, email a code, then take
 // the code and a new password together.
 export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token: string, user: User) => void; onBack: () => void }) {
+  // The space above follows the window's height: as a share of its width it
+  // pushed the form off a wide screen.
+  const top = Math.min(96, useWindowDimensions().height * 0.09);
   const [login, setLogin] = useState(start);
+  useAndroidBack(onBack);
   const [sent, setSent] = useState(false);
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -45,8 +49,8 @@ export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token
 
   const aboutPass = /password/i.test(error);
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <ScrollView contentContainerStyle={[s.wrap, { paddingTop: top }]} keyboardShouldPersistTaps="handled">
         <View style={s.box}>
           <View style={{ alignItems: 'center', gap: 12 }}>
             <IconTile icon="lock-reset" tint={C.accent} size={64} />
@@ -101,24 +105,26 @@ export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token
               </View>
               <View style={s.field}>
                 <Text style={s.label}>New password</Text>
-                <TextInput
-                  style={[ui.input, aboutPass && s.bad]}
-                  placeholder="Make a new password"
-                  placeholderTextColor={C.mute}
-                  secureTextEntry={!show}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  autoComplete="new-password"
-                  textContentType="newPassword"
-                  maxLength={72}
-                  value={password}
-                  onChangeText={(v) => (setPassword(v), setError(''))}
-                  accessibilityLabel="New password"
-                />
+                <View>
+                  <TextInput
+                    style={[ui.input, { paddingRight: 70 }, aboutPass && s.bad]}
+                    placeholder="Make a new password"
+                    placeholderTextColor={C.mute}
+                    secureTextEntry={!show}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="new-password"
+                    textContentType="newPassword"
+                    maxLength={72}
+                    value={password}
+                    onChangeText={(v) => (setPassword(v), setError(''))}
+                    accessibilityLabel="New password"
+                  />
+                  <ShowToggle show={show} onPress={() => setShow(!show)} />
+                </View>
                 {aboutPass ? <Text style={s.err}>{error}</Text> : <Text style={s.hint}>At least 6 characters</Text>}
               </View>
               <Btn big label="Save and log in" onPress={save} busy={busy} disabled={code.length !== 6 || password.length < 6} />
-              <Btn kind="ghost" label={show ? 'Hide password' : 'Show password'} onPress={() => setShow(!show)} />
             </>
           )}
           <Btn kind="text" label="Back to log in" onPress={onBack} />
@@ -129,7 +135,7 @@ export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token
 }
 
 const s = StyleSheet.create({
-  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '22%', paddingBottom: 24 },
+  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingBottom: 24 },
   box: { width: '100%', maxWidth: 380, gap: 16 },
   field: { gap: 6 },
   label: { color: C.dim, fontSize: 14, fontWeight: '700', marginLeft: 4 },

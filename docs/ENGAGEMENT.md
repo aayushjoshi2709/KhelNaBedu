@@ -79,7 +79,12 @@ reading of them.
      nudge on Friends once the player has a friend, registration of the phone
      with the server, opening Friends from a tapped push, unregistering on
      log out. Nothing is asked at launch.
-   - Not verified: a real push end to end. That needs the credentials below.
+   - Built for the web app too: the browser's own push service, with no other
+     account (`server/internal/api/webpush.go`, `app/src/push.ts`,
+     `app/public/sw.js`). On an iPhone it works once the site is added to the
+     Home Screen.
+   - Not verified: a real push to a phone app end to end. That needs the
+     credentials below.
    - Invite also shows for a friend who is away but has a phone to notify.
      The invite waits ten minutes for them to open the app, so tapping the
      push leads to the table without the push naming it.
@@ -161,7 +166,7 @@ the code and the rules.
 | Ad content should be limited when ages are unknown | AdMob | Ads are capped at the "Teen" rating, which leaves out gambling and adult ads | Built |
 | Small text needs 4.5:1; colour must not be the only cue | WCAG | Full white on covers; a shape for each seat on Ludo and Snakes and ladders, with a key | Built |
 | Who has paid is nobody else's business | Code reading | The public leaderboard no longer says which players are ad-free | Built |
-| Notification controls; some people limit use to avoid appearing online | Cobb et al. 2020; Pielot et al. 2018 | A switch per kind, quiet hours, "appear offline", ask for permission after the first friend | Built: Me → Notifications and privacy has Appear offline and, on a phone with notifications on, Invites to play, Friend requests and Quiet at night (11 pm to 8 am by the clock of the phone that gets the pushes; an invite sent then waits in the app without buzzing, so that nobody learns the time there from a refusal). Permission is asked from Friends once there is a friend, never at launch. Someone appearing offline looks offline to friends, and an invite to them is answered as for anyone offline. Their games still count on the weekly board, and the switch says so |
+| Notification controls; some people limit use to avoid appearing online | Cobb et al. 2020; Pielot et al. 2018 | A switch per kind, quiet hours, "appear offline", ask for permission after the first friend | Built: Me → Notifications & privacy has Appear offline and, on a phone with notifications on, Invites to play, Friend requests and Quiet at night (11 pm to 8 am by the clock of the phone that gets the pushes; an invite sent then waits in the app without buzzing, so that nobody learns the time there from a refusal). Permission is asked from Friends once there is a friend, never at launch. Someone appearing offline looks offline to friends, and an invite to them is answered as for anyone offline. Their games still count on the weekly board, and the switch says so |
 | A friend's invite from outside the app is the loop's trigger, and no button sends it | Eyal, *Hooked* (above); code reading | Built: Invite shows for a friend who is away but has a phone to notify (friends list, friend menu, Play again, the game sheet). Opening the app within ten minutes, from the notification or otherwise, shows who wants to play with one button, `Join them`; if nobody is waiting there any more it says so. The one inviting keeps their seat for three minutes if their phone goes quiet. It works the same when the one inviting appears offline |
 | Both stores require in-app account deletion | Google Play, Apple | Delete my account, on Me and on the web | Built, reviewed, and tried on web, iPhone and Android. The Apple paths are untried: there is no Apple team key yet |
 | Privacy policy, terms, community rules, a safety contact and a grievance officer are required | Play UGC and User Data policies; Apple 5.1.1(i); IT Rules 3(1)(a), 3(2)(a) | Text and a named person from the owner, with a lawyer | Owner |
@@ -179,5 +184,6 @@ the code and the rules.
 | The long ad is a rewarded format without the intro screen and reward it requires | AdMob | A normal skippable ad, or add the screen and a coin reward; neither can force 30 s | Owner |
 | Streaks pull while unbroken and push people away once broken; points and ranked boards fade | Silverman and Barasch 2023; Kim and Castelli 2021 | Counts that never reset, free freezes, no first-game or random bonus, shared weekly total | Owner |
 | A computer player takes the second seat after 6 s, so two strangers rarely meet | Code reading | Wait longer, with "play the computer now" | Owner |
+| The computer player also sits down at online Vibe Check, Deep Talk and Truth or Dare tables, although these games are not offered against the computer | Seen in the web app, 29 Dec | Keep a lone player waiting for these three, or suggest another game | Built (the owner chose to offer another game): no computer player sits down to these three; after the same wait a lone player is offered Quick Ludo, or offline play, while the table stays open for a person |
 | Content that starts by itself is a capture pattern | Monge Roffarello et al. 2023 | Start the next game only when the players tap | Owner |
 

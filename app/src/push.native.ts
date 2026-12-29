@@ -26,7 +26,15 @@ function lib(): typeof import('expo-notifications') | null {
 const projectId: string | undefined =
   process.env.EXPO_PUBLIC_EAS_PROJECT_ID ?? Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
 
-export async function pushState(): Promise<PushState> {
+// Why there is no switch, for the player.
+export function pushHint(): string {
+  return 'Update the app to get notifications';
+}
+
+// A phone's token does not change under the app, so there is nothing to renew.
+export async function refreshPush(_token: string): Promise<void> {}
+
+export async function pushState(_token: string): Promise<PushState> {
   if (!lib()) return 'unavailable';
   return (await AsyncStorage.getItem(KEY)) ? 'on' : 'off';
 }

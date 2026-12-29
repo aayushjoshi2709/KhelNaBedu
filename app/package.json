@@ -32,7 +32,9 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "rules": "node scripts/build-rules.mjs",
+    "test": "node --test test/*.test.mjs"
   },
   "private": true
 }

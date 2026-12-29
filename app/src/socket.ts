@@ -1,4 +1,4 @@
-import { AppState, Platform } from 'react-native';
+import { AppState } from 'react-native';
 import { WS_URL } from './config';
 
 type Handler = (msg: any) => void;
@@ -12,20 +12,16 @@ export class Conn {
   private retry = 0;
   private rejoining = false;
   room: string | null = null;
-  // A phone app in the background stays connected for a while, though nobody
-  // is looking at it. The server is told, so that an invite also reaches the
-  // phone as a notification. A browser tab behind another is left alone: the
-  // web has no push.
-  private away = Platform.OS !== 'web' && AppState.currentState === 'background';
-  private watch =
-    Platform.OS === 'web'
-      ? null
-      : AppState.addEventListener('change', (state) => {
-          // 'inactive' is passing: the iPhone's control centre, a call banner.
-          if (state === 'inactive' || this.away === (state === 'background')) return;
-          this.away = state === 'background';
-          this.tellAway();
-        });
+  // A phone app in the background, or a browser tab nobody has in view, stays
+  // connected for a while. The server is told, so that an invite also reaches
+  // the player as a notification.
+  private away = AppState.currentState === 'background';
+  private watch = AppState.addEventListener('change', (state) => {
+    // 'inactive' is passing: the iPhone's control centre, a call banner.
+    if (state === 'inactive' || this.away === (state === 'background')) return;
+    this.away = state === 'background';
+    this.tellAway();
+  });
 
   constructor(
     private token: string,
@@ -90,6 +86,15 @@ export class Conn {
 
   send(m: object) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
+  }
+
+  // Leaves the table whether or not the line is up. With none, the server frees
+  // the seat by itself, and nothing here walks back into it.
+  leave() {
+    this.send({ t: 'leave' });
+    this.room = null;
+    this.rejoining = false;
+    this.onMsg({ t: 'left' });
   }
 
   close() {

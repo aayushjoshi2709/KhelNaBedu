@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef, type MutableRefObject } from 'react';
-import { ActivityIndicator, Animated, Easing, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { Banner, showInterstitial, showLongAd } from '../ads';
 
@@ -8,17 +8,18 @@ import { Banner, showInterstitial, showLongAd } from '../ads';
 const LONG_AD_EVERY = 3;
 let gamesEnded = 0;
 import { GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
+import { DICE_GAMES, DiceBar } from '../games/dice';
 import { coopResult } from '../games/social';
 import { Icon } from '../icons';
 import { useLayout } from '../layout';
 import { InviteSheet, invitable } from './InviteSheet';
 import { EMOJI, STICKERS, Sticker, chatPreview, stickerCode, stickerOf } from '../stickers';
-import { useCountdown } from '../games/shared';
+import { BOARD_COLOURS, useCountdown } from '../games/shared';
 import type { Conn } from '../socket';
 import { ART, ART_LINE, ON_ART, ON_ART_DIM, C, MAX_W, SEAT } from '../theme';
 import { api, within } from '../api';
 import type { ChatMsg, FriendList, GameInfo, IceServer, Member, Mission, Room as RoomT, User } from '../types';
-import { Avatar, BlockAsk, Btn, IconTile, Sheet, SheetClose, ui, ConnBar, Tap, holdPopups, useReducedMotion } from '../ui';
+import { Avatar, BlockAsk, Btn, IconTile, Sheet, SheetClose, ui, ConnBar, Tap, holdPopups, useAndroidBack, useReducedMotion } from '../ui';
 import { Voice, type IceConfig } from '../voice';
 
 // closest is the open mission that needs the least to finish.
@@ -36,12 +37,12 @@ const justDone = (open: Mission[], now: Mission[]) => {
   return done ? `Done: ${done.text}` : '';
 };
 
+// 'Priya', 'Priya and Kabir', 'Priya, Kabir and 1 more'
+const listed = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`);
+
 // Games played on a board: the end card waits a moment on these, so that the
 // move that ended the game is seen where it was made.
 const BOARD_GAMES = ['tictactoe', 'connect4', 'reversi', 'dots', 'memory', 'snakes', 'ludo'];
-
-// Which SEAT colour each of the two players draws with on these boards.
-const BOARD_COLOURS: Record<string, number[]> = { connect4: [0, 2], tictactoe: [0, 3] };
 
 type Props = {
   user: User;
@@ -59,16 +60,24 @@ type Props = {
   onBlocked: (id: number) => void;
   notify: (msg: string) => void;
   refreshUser: () => void;
+  onOffline: () => void; // play on this device instead
 };
 
 
-export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, asked, ads, onRemoveAds, onBlocked, notify, refreshUser }: Props) {
+export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, asked, ads, onRemoveAds, onBlocked, notify, refreshUser, onOffline }: Props) {
   const { width } = useWindowDimensions();
   // The table gets a wider column on tablets and desktops, and the board is
   // also held to the window's height so it never runs off a short screen.
   const L = useLayout();
   const colW = L.mid ? 600 : MAX_W;
-  const inner = Math.max(240, Math.min(Math.min(width, colW) - 32, L.height - 300));
+  // A small phone: the computer's label moves onto its picture and the blocks
+  // sit closer, so more of the table fits.
+  const short = L.height < 700;
+  // What a table needs besides the board. The dice games also have the dice
+  // under it, and with other people the message bar; what follows the board
+  // may take a scroll.
+  const around = DICE_GAMES.includes(room.gameId) ? (room.solo ? 340 : 355) + (short ? 0 : 30) : 300;
+  const inner = Math.max(240, Math.min(Math.min(width, colW) - 32, L.height - around));
   const [draft, setDraft] = useState('');
   const [voiceOn, setVoiceOn] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -77,6 +86,16 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const [seen, setSeen] = useState(newest); // the newest message read
   const [leaveAsk, setLeaveAsk] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [chatFocus, setChatFocus] = useState(false); // the box's border, not the input's, shows it
+  const [typing, setTyping] = useState(false); // a phone's keyboard is up
+  useEffect(() => {
+    const up = Keyboard.addListener('keyboardDidShow', () => setTyping(true));
+    const down = Keyboard.addListener('keyboardDidHide', () => setTyping(false));
+    return () => {
+      up.remove();
+      down.remove();
+    };
+  }, []);
   const [pickOpen, setPickOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [who, setWho] = useState<Member | null>(null); // the member whose card is open
@@ -105,8 +124,11 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   // The "add a friend" step as last seen open, so that what it paid can still
   // be said after a later read already shows it done.
   const unpaidAdd = useRef<Mission | null>(null);
+  // A game with the computer finishes neither step that asks for a person.
+  const [needsPerson, setNeedsPerson] = useState(false);
   const readSteps = () =>
     api<Mission[]>('/api/missions', undefined, token).then((ms) => {
+      setNeedsPerson(ms.some((m) => (m.id === 'meet' || m.id === 'people') && !m.done));
       unpaidAdd.current = ms.find((m) => m.id === 'add' && !m.done) ?? unpaidAdd.current;
       if (earnedNow.current) {
         setNextUp(closest(ms));
@@ -464,6 +486,9 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const status = g ? statusLine(g, me, names) || (me < 0 ? 'Watching' : '') : '';
   const myTurn = playing && g.turn === me;
   const won = !!g?.over && g.winners?.includes(me);
+  // Someone who sits down where a conversation has ended was not part of it:
+  // they wait for the next one, and do not see how the last pair got on.
+  const late = auto && !!g?.coop && over && me < 0 && !sawPlay.current;
   const leave = () => conn.send({ t: 'leave' });
   // Leaving after a game with someone ends on them, not on a blank cut. Offline
   // nothing is sent, so nothing is said either.
@@ -500,17 +525,100 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   };
   // With friends free to play, ask them by name; the code is for everyone else.
   const free = invitable(fl.friends, room.members.map((m) => m.id));
-  const freeNow = free.find((f) => f.online);
+  const freeNow = free.find((f) => f.online && !asked.includes(f.id));
+  // Friends asked to this table who have not sat down yet.
+  const coming = asked.flatMap((id) => (room.members.some((m) => m.id === id) ? [] : fl.friends.filter((f) => f.id === id)));
+  const invited = coming.length ? ` Invite sent to ${listed(coming.map((f) => f.name))}.` : '';
+  // What a friends' table is waiting for, said in one line under its cover.
+  const waitingLine = () => {
+    if (awayHost) return `Waiting for ${awayHost.name} to come back.`;
+    if (info && present < info.min) {
+      // Someone else who could come now is worth naming after an invite too.
+      const nowFree = freeNow ? ` ${freeNow.name} is online now.` : '';
+      const next = invited
+        ? invited + (nowFree || (coming.every((f) => !f.online) ? ' They are away, so it may take a while.' : ''))
+        : nowFree || ` Share code ${room.id} to bring a friend in.`;
+      return `${present} at the table. ${info.name} needs ${info.min}.${next}`;
+    }
+    if (!isHost || !info) return 'Waiting for the host to start.';
+    if (invited && present <= info.max) return `${present} at the table.${invited} ${present < info.max ? 'If you start now, they will watch this game.' : 'Start when you are ready.'}`;
+    if (present < info.max) return `${present} at the table, room for ${info.max - present} more. Start when you are ready.`;
+    if (present === info.max) return 'Everyone is here. Start when you are ready.';
+    return `${present} at the table.${invited} ${info.name} seats ${info.max}, so ${present - info.max} will watch. Start when you are ready.`;
+  };
+  // At an online table nobody else may have come, and the computer takes the seat.
+  const onlyBots = room.members.length > 1 && room.members.every((m) => m.id === user.id || m.bot);
+  const botNote = !room.solo && needsPerson && (
+    <Text style={[s.ready, { textAlign: 'center' }]}>A game with the computer does not count for “Play with another person”.</Text>
+  );
+  // No computer player sits down to a conversation game. Someone alone at an
+  // online table of one is offered a game it does play, after about as long as
+  // it would have taken to sit down there.
+  const talk = SOCIAL.includes(room.gameId);
+  const alone = auto && talk && !playing && !room.startAt && room.members.length < (info?.min ?? 2);
+  const [offer, setOffer] = useState(false);
+  const offeredAt = useRef(0);
+  useEffect(() => {
+    setOffer(false);
+    if (!alone) return;
+    const t = setTimeout(() => {
+      offeredAt.current = Date.now();
+      setOffer(true);
+    }, 6000);
+    return () => clearTimeout(t);
+  }, [room.id, alone]);
+  const other = games.find((x) => x.id === 'ludo');
+  // A tap already on its way when the offer arrives was aimed at what was there.
+  const take = (go: () => void) => () => {
+    if (Date.now() - offeredAt.current < 800) return;
+    clearTimeout(adTimer.current); // the last game's ad must not open on the next
+    if (ended) sayBye();
+    go();
+  };
+  // Off to play on this device: the table is left first, connected or not.
+  const goOffline = () => {
+    conn.leave();
+    onOffline();
+  };
+  const offerOther = alone && offer && other && (
+    <View style={{ alignSelf: 'stretch', gap: 4 }}>
+      <Btn big label={`Play ${other.name} instead`} disabled={!online} onPress={take(() => conn.send({ t: 'match', game: other.id }))} />
+      <Text style={[s.ready, { textAlign: 'center' }]}>If nobody joins you there, the computer plays.</Text>
+      <Btn
+        kind="text"
+        small
+        label="Play offline"
+        onPress={take(goOffline)}
+      />
+    </View>
+  );
   const invite = () => (free.length ? setInviteOpen(true) : shareCode());
+  // Back does what the arrow at the top does, after closing the emoji row. With
+  // no connection a table cannot be left, so back is the phone's again.
+  const arrow = () => (playing && me >= 0 ? setLeaveAsk(true) : goodbye());
+  useAndroidBack(emojiOpen ? () => setEmojiOpen(false) : online ? arrow : null);
+  // The dice stay under the board, in view. With very little height (a phone on
+  // its side, or its keyboard up) they scroll with the table instead.
+  const cramped = L.height < 500 || typing;
+  const dice = g && !ended && DICE_GAMES.includes(room.gameId) && (
+    <View
+      onStartShouldSetResponderCapture={touched}
+      // Against the computer they are the lowest thing on screen: clear of
+      // Android's three buttons.
+      style={!cramped && [room.solo && { paddingBottom: Platform.OS === 'android' ? 32 : 16 }, !online && { opacity: 0.5 }]}>
+      <DiceBar gameId={room.gameId} g={g} me={me} disabled={!online} act={(data) => conn.send({ t: 'act', data })} />
+    </View>
+  );
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ConnBar online={online} />
-      <View style={[s.page, { maxWidth: colW }]}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      {/* Not in the middle of a game, where it would be a walkout by mistake. */}
+      <ConnBar online={online} onOffline={playing && me >= 0 ? undefined : goOffline} />
+      <View style={[s.page, { maxWidth: colW }, short && { gap: 8 }]}>
         <View style={s.header}>
           <Tap
             style={({ pressed }) => [s.back, pressed && { backgroundColor: C.hi }]}
-            onPress={() => (playing && me >= 0 ? setLeaveAsk(true) : goodbye())}
+            onPress={arrow}
             accessibilityLabel="Leave table">
             <Icon name="chevron-left" size={26} />
           </Tap>
@@ -521,7 +629,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
           </View>
           {auto ? (
             <View style={[ui.pill, { backgroundColor: C.violetTint, alignSelf: 'center' }]}>
-              <Text style={[ui.pillText, { color: C.violet }]}>{room.solo ? 'VS COMPUTER' : '● ONLINE'}</Text>
+              <Text style={[ui.pillText, { color: C.violet }]}>{room.solo ? 'VS COMPUTER' : 'ONLINE'}</Text>
             </View>
           ) : (
             <Tap style={({ pressed }) => [s.codePill, pressed && { backgroundColor: C.hi }]} onPress={shareCode} hitSlop={8} accessibilityRole="button" accessibilityLabel={`Table code ${room.id}. Share it`}>
@@ -544,6 +652,11 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                       <Icon name="crown" size={13} color={C.accent} />
                     </View>
                   )}
+                  {m.bot && short && (
+                    <View style={[s.micBadge, { backgroundColor: C.cardHi }]}>
+                      <Icon name="robot" size={10} color={C.dim} />
+                    </View>
+                  )}
                   {m.voice && !m.away && (
                     <View style={[s.micBadge, { backgroundColor: m.muted ? C.bad : C.good }]}>
                       <Icon name={m.muted ? 'microphone-off' : 'microphone'} size={11} color="#14162b" />
@@ -553,7 +666,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                 <Text style={s.memberName} numberOfLines={1}>
                   {m.away ? 'away' : m.id === user.id ? 'You' : m.bot ? m.name.replace('Bot ', '') : m.name}
                 </Text>
-                {m.bot && (
+                {m.bot && !short && (
                   <View style={s.botTag}>
                     <Icon name="robot" size={9} color={C.dim} />
                     <Text style={s.botText}>BOT</Text>
@@ -577,7 +690,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
           style={[{ flex: 1 }, !online && { opacity: 0.5 }]}
           pointerEvents={online ? 'auto' : 'none'}
           contentContainerStyle={s.stage}>
-          {g && View_ ? (
+          {g && View_ && !late ? (
             <>
               {ended ? (
                 <View style={[ui.card, s.result, (won || g.coop) && { borderColor: C.accent }]}>
@@ -652,11 +765,12 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   {auto ? (
                     <>
                       {/* The next game's button sits under the card, always in reach. */}
-                      {room.startAt || room.rest ? null : room.hold ? (
+                      {room.startAt || (room.rest && !alone) ? null : room.hold ? (
                         <Text style={ui.dim}>Next game in a moment…</Text>
                       ) : (
                         <Text style={ui.dim}>Waiting for another player…</Text>
                       )}
+                      {cramped && offerOther}
                       {room.members
                         .filter((m) => m.id !== user.id && !m.bot && m.ready)
                         .map((m) => (
@@ -736,27 +850,39 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   <View_ g={g} me={me} names={names} act={(data) => conn.send({ t: 'act', data })} width={inner} />
                 </View>
               )}
+              {cramped && dice}
               {isHost && playing && <Btn kind="text" small label="End game" onPress={() => conn.send({ t: 'stop' })} />}
             </>
           ) : auto ? (
             <View style={[ui.card, s.waiting]}>
-              <IconTile fill icon={gameIcon(room.gameId)} tint={ART[Math.max(0, games.findIndex((x) => x.id === room.gameId)) % ART.length]} size={84} />
+              <IconTile fill icon={gameIcon(room.gameId)} tint={ART[Math.max(0, games.findIndex((x) => x.id === room.gameId)) % ART.length]} size={72} />
               <Text style={ui.h1}>{info?.name}</Text>
               {room.startAt ? (
                 <>
                   <Text style={s.count}>{startsIn}</Text>
-                  <Text style={ui.dim}>Players found. Starting…</Text>
+                  <Text style={ui.dim}>{!room.solo && onlyBots ? 'A computer player sat down. Starting…' : 'Players found. Starting…'}</Text>
+                  {onlyBots && botNote}
                 </>
               ) : (
                 <>
                   <ActivityIndicator color={C.violet} style={{ marginVertical: 16 }} />
                   <Text style={ui.dim}>Finding players…</Text>
-                  <Text style={[s.ready, { textAlign: 'center' }]}>If nobody joins in a few seconds, a computer player will.</Text>
+                  <Text style={[s.ready, { textAlign: 'center' }]}>
+                    {talk ? 'Only people play this one, so no computer joins.' : 'If nobody joins in a few seconds, a computer player will.'}
+                  </Text>
+                  {!talk && botNote}
                 </>
               )}
               <Text style={s.ready}>
-                {present} of {info ? (info.min === info.max ? info.max : `${info.min}–${info.max}`) : '?'} players
+                {!info || room.solo
+                  ? `${present} of ${info ? (info.min === info.max ? info.max : `${info.min}–${info.max}`) : '?'} players`
+                  : present < info.min
+                    ? `${info.min - present} more ${info.min - present === 1 ? 'player' : 'players'} to start`
+                    : present < info.max
+                      ? `${present} players, room for ${info.max - present} more`
+                      : `${present} players`}
               </Text>
+              {cramped && offerOther}
               <Btn kind="text" small label="Cancel" onPress={leave} />
             </View>
           ) : (
@@ -785,18 +911,15 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   </Tap>
                 )}
               </View>
-              <Text style={[ui.dim, { textAlign: 'center' }]}>
-                {awayHost
-                  ? `Waiting for ${awayHost.name} to come back.`
-                  : info && present < info.min
-                  ? `${present} at the table. ${info.name} needs ${info.min}. ${freeNow ? `${freeNow.name} is online now.` : `Share code ${room.id} to bring a friend in.`}`
-                  : isHost
-                    ? 'Everyone is here. Start when you are ready.'
-                    : 'Waiting for the host to start.'}
-              </Text>
+              <Text style={[ui.dim, { textAlign: 'center' }]}>{waitingLine()}</Text>
             </>
           )}
         </ScrollView>
+
+        {/* Under the board and never scrolled away. Gone once the end card is up. */}
+        {!cramped && dice}
+        {/* Under the table, in view on a short screen too. */}
+        {!cramped && offerOther}
 
         {/* Held back with the end card, so the move that won stays in view. */}
         {isHost && !playing && (!over || ended) && info && (
@@ -809,7 +932,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
             {g && <Btn big kind="ghost" label="Change game" disabled={!online} onPress={() => conn.send({ t: 'stop' })} />}
           </View>
         )}
-        {auto && ended && (!!room.startAt || !!room.rest) && (
+        {auto && ended && !alone && !late && (!!room.startAt || !!room.rest) && (
           // Against the computer there is no chat bar under it: keep it clear
           // of the screen's edge and of a banner.
           <View style={[s.row, room.solo && { paddingBottom: 16 }]}>
@@ -876,9 +999,9 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
               </ScrollView>
             )}
             <View style={s.dock}>
-              <View style={s.field}>
+              <View style={[s.field, chatFocus && { borderColor: C.violet }]}>
                 <Tap onPress={() => setEmojiOpen(!emojiOpen)} hitSlop={8} style={s.fieldIcon} accessibilityRole="button" accessibilityLabel="Reactions">
-                  <Icon name="emoticon-happy-outline" size={24} color={emojiOpen ? C.accent : C.mute} />
+                  <Icon name="emoticon-happy-outline" size={24} color={emojiOpen ? C.violet : C.mute} />
                 </Tap>
                 <TextInput
                   style={s.fieldInput}
@@ -886,7 +1009,8 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   placeholderTextColor={C.mute}
                   value={draft}
                   onChangeText={setDraft}
-                  onFocus={() => setEmojiOpen(false)}
+                  onFocus={() => (setEmojiOpen(false), setChatFocus(true))}
+                  onBlur={() => setChatFocus(false)}
                   onSubmitEditing={sendChat}
                   maxLength={300}
                   returnKeyType="send"
@@ -894,12 +1018,12 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   editable={online}
                 />
                 <Tap onPress={() => setChatOpen(true)} hitSlop={8} style={s.fieldIcon} accessibilityRole="button" accessibilityLabel="Open chat">
-                  <Icon name="chat-outline" size={22} color={C.mute} />
+                  <Icon name="chat-outline" size={24} color={C.mute} />
                   {unread && <View style={s.unread} />}
                 </Tap>
               </View>
               {draft.trim() ? (
-                <Tap onPress={sendChat} disabled={!online} accessibilityRole="button" accessibilityLabel="Send" style={({ pressed }) => [s.mic, s.send, pressed && { transform: [{ scale: 0.94 }] }]}>
+                <Tap onPress={sendChat} disabled={!online} accessibilityRole="button" accessibilityLabel="Send" style={({ pressed }) => [s.mic, s.send, !online && { opacity: 0.45 }, pressed && { transform: [{ scale: 0.94 }] }]}>
                   <Icon name="send" size={22} color={C.onAccent} />
                 </Tap>
               ) : (
@@ -1006,7 +1130,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         </ScrollView>
         <View style={s.chatRow}>
           <TextInput
-            style={[ui.input, { flex: 1, minWidth: 0, height: 44 }]}
+            style={[ui.input, { flex: 1, minWidth: 0, height: 48, borderRadius: 24 }]}
             placeholder="Say something…"
             placeholderTextColor={C.mute}
             value={draft}
@@ -1016,7 +1140,14 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
             returnKeyType="send"
             blurOnSubmit={false}
           />
-          <Btn label="Send" onPress={sendChat} disabled={!draft.trim() || !online} />
+          <Tap
+            onPress={sendChat}
+            disabled={!draft.trim() || !online}
+            accessibilityRole="button"
+            accessibilityLabel="Send"
+            style={({ pressed }) => [s.mic, s.send, (!draft.trim() || !online) && { opacity: 0.45 }, pressed && { transform: [{ scale: 0.94 }] }]}>
+            <Icon name="send" size={22} color={C.onAccent} />
+          </Tap>
         </View>
       </Sheet>
 
@@ -1078,7 +1209,7 @@ const s = StyleSheet.create({
   memberName: { color: C.dim, fontSize: 14, fontWeight: '600', marginTop: 2, maxWidth: 76 },
   invite: {
     width: 44, height: 44, borderRadius: 22, borderWidth: 1.5, borderColor: C.lineHi, borderStyle: 'dashed', alignItems: 'center',
-    justifyContent: 'center', margin: 4,
+    justifyContent: 'center', margin: 5,
   },
   inviteText: { color: C.dim, fontSize: 24, fontWeight: '700' },
   stage: { paddingTop: 4, paddingBottom: 12, gap: 12 },
@@ -1107,19 +1238,19 @@ const s = StyleSheet.create({
   news: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   newsText: { color: C.text, fontSize: 16, fontWeight: '800', flexShrink: 1, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 8 },
-  cover: { borderRadius: 24, padding: 24, alignItems: 'center', gap: 8, overflow: 'hidden', borderWidth: 1, borderColor: ART_LINE, marginTop: 8 },
+  cover: { borderRadius: 20, padding: 24, alignItems: 'center', gap: 8, overflow: 'hidden', borderWidth: 1, borderColor: ART_LINE, marginTop: 8 },
   coverMark: { position: 'absolute', right: -40, bottom: -40 },
   coverName: { color: ON_ART, fontSize: 26, fontWeight: '900', textAlign: 'center', marginTop: 8 },
   coverDesc: { color: ON_ART_DIM, fontSize: 16, lineHeight: 22, textAlign: 'center' },
   coverPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 999, paddingHorizontal: 12, paddingVertical: 6, marginTop: 4 },
   coverPillText: { color: ON_ART, fontSize: 14, fontWeight: '800' },
-  change: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, alignSelf: 'stretch', minHeight: 48, borderRadius: 14, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.55)', marginTop: 12 },
+  change: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, alignSelf: 'stretch', minHeight: 48, borderRadius: 12, borderWidth: 1.5, borderColor: 'rgba(255,255,255,0.55)', marginTop: 12 },
   changeText: { color: ON_ART, fontSize: 16, fontWeight: '800' },
   game: {
-    width: '32%', alignItems: 'center', gap: 4, backgroundColor: C.card, borderRadius: 16, paddingVertical: 12, paddingHorizontal: 4,
-    borderWidth: 2, borderColor: ART_LINE, minHeight: 112,
+    width: '32%', alignItems: 'center', gap: 4, backgroundColor: C.card, borderRadius: 18, paddingVertical: 12, paddingHorizontal: 4,
+    borderWidth: 1, borderColor: ART_LINE, minHeight: 112,
   },
-  gameOn: { borderColor: ON_ART },
+  gameOn: { borderWidth: 2, borderColor: ON_ART },
   gameName: { color: ON_ART, fontWeight: '700', fontSize: 14, textAlign: 'center', lineHeight: 17 },
   gameMeta: { color: ON_ART_DIM, fontSize: 12, fontWeight: '700' },
   waiting: { alignItems: 'center', gap: 4, paddingVertical: 24, marginTop: 8 },

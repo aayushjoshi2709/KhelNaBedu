@@ -29,4 +29,4 @@ export const GAME_VIEWS: Record<string, ComponentType<GameProps>> = {
 export { GAME_ICONS, gameIcon } from '../icons';
 
 // Games about getting to know each other, listed first in the lobby.
-export const SOCIAL = ['vibe', 'talk', 'tod'];
+export { SOCIAL } from '../rules';

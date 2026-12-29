@@ -48,6 +48,7 @@ type Member struct {
 	Bot   bool   `json:"bot,omitempty"`
 	Frame string `json:"frame,omitempty"` // avatar frame, from the shop
 	Ready bool   `json:"ready,omitempty"` // asked for the next game at an online table
+	Bg    bool   `json:"bg,omitempty"`    // their app or tab is in the background: they are not looking
 	// AdUntil is set while a full-screen ad covers their screen, so that the
 	// next game does not start behind it. It lapses by itself in case the app
 	// never says the ad closed.
@@ -555,26 +556,41 @@ func (r *RoomState) auto(now time.Time) {
 		setOpen(false)
 		return
 	}
-	present, people := 0, 0
+	// A computer player left at a conversation table by an older server goes.
+	if games.NoSolo[info.ID] {
+		if n := len(r.Members); slices.IndexFunc(r.Members, func(m *Member) bool { return m.Bot }) >= 0 {
+			r.Members = slices.DeleteFunc(r.Members, func(m *Member) bool { return m.Bot })
+			r.changed = r.changed || len(r.Members) != n
+		}
+	}
+	present, people, looking := 0, 0, 0
 	for _, m := range r.Members {
 		if m.Away == 0 {
 			present++
 			if !m.Bot {
 				people++
+				if !m.Bg {
+					looking++
+				}
 			}
 		}
 	}
 	// A table resting between games, or with nobody connected to it, is not
 	// offered to newcomers: whoever is there may have walked away, and they are
-	// better off somewhere lively.
-	setOpen(!r.Solo && people > 0 && len(r.Members) < info.Max && !(present >= info.Min && r.resting()))
+	// better off somewhere lively. Nor is a conversation table nobody is looking
+	// at: no computer fills it, so a newcomer would wait on someone who is not
+	// there to answer.
+	setOpen(!r.Solo && people > 0 && (looking > 0 || !games.NoSolo[info.ID]) && len(r.Members) < info.Max &&
+		!(present >= info.Min && r.resting()))
 	if present < info.Min {
 		clear()
-		if len(r.Members) >= info.Min {
-			// The table has enough players and is only short because someone
-			// is away for a moment. Their seat is kept, so no computer player
-			// sits down: the table waits for them to come back, or to be
-			// removed when they have been gone too long.
+		// No computer player ever sits down to a conversation game: it takes
+		// a person, and the app offers a lone player another game meanwhile.
+		// Nor does one when the table has enough players and is only short
+		// because someone is away for a moment. Their seat is kept: the table
+		// waits for them to come back, or to be removed when they have been
+		// gone too long.
+		if games.NoSolo[info.ID] || len(r.Members) >= info.Min {
 			noFill()
 			return
 		}

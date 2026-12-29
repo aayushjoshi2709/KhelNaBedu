@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { Icon } from '../icons';
@@ -17,12 +17,16 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
   onLogout: () => void;
   onDeleted: () => void;
 }) {
+  // The space above follows the window's height: as a share of its width it
+  // pushed the form off a wide screen.
+  const top = Math.min(96, useWindowDimensions().height * 0.09);
   const [deleteAsk, setDeleteAsk] = useState(false);
   const deleting = useRef(false); // a request is in flight: the sheet stays
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [wait, setWait] = useState(30);
+  // No code is sent on log in or a reload, so there is nothing to wait for then.
+  const [wait, setWait] = useState(user.codeSent === undefined ? 0 : 30);
   const [note, setNote] = useState('');
   // true: just emailed. false: it could not be. Unknown after a reload or log in.
   const [sent, setSent] = useState(user.codeSent);
@@ -61,8 +65,8 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <ScrollView contentContainerStyle={[s.wrap, { paddingTop: top }]} keyboardShouldPersistTaps="handled">
         <View style={s.box}>
           <View style={{ alignItems: 'center', gap: 12 }}>
             <IconTile icon="email-check-outline" tint={C.accent} size={64} />
@@ -75,7 +79,7 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
           <View style={{ gap: 6 }}>
             <Text style={s.label}>Code</Text>
             <TextInput
-              style={[s.code, !!error && { borderColor: C.bad }]}
+              style={[ui.codeInput, !!error && { borderColor: C.bad }]}
               placeholder="000000"
               placeholderTextColor={C.mute}
               keyboardType="number-pad"
@@ -115,13 +119,9 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
 }
 
 const s = StyleSheet.create({
-  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '22%', paddingBottom: 24 },
+  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingBottom: 24 },
   box: { width: '100%', maxWidth: 380, gap: 16 },
   label: { color: C.dim, fontSize: 14, fontWeight: '700', marginLeft: 4 },
-  code: {
-    backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 14, color: C.text, height: 64, fontSize: 32,
-    fontWeight: '800', textAlign: 'center', letterSpacing: 8,
-  },
   err: { color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 },
   note: { color: C.good, fontSize: 14, fontWeight: '600', marginLeft: 4 },
   link: { color: C.dim, fontSize: 14, fontWeight: '700' },

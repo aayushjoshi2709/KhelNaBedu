@@ -4,6 +4,8 @@ server/gameroom
 server/server
 app/android/
 app/ios/
+# Firebase's secret service-account key (app/google-services.json is not secret)
+*firebase-adminsdk*.json
 
 # Claude local settings
 .claude/settings.local.json

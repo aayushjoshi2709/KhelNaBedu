@@ -227,6 +227,8 @@ func TestAnInviteOutlastsTheAskerLeavingTheApp(t *testing.T) {
 		}
 		if m := sent(t, got, buzzed); buzzed && len(m) == 1 && m[0].TTL != 600 {
 			t.Errorf("an invite push lives %d s, want as long as the invite waits", m[0].TTL)
+		} else if buzzed && len(m) == 1 && m[0].ChannelID != phoneChannel {
+			t.Errorf("an invite push goes to the Android channel %q, want the app's own", m[0].ChannelID)
 		}
 	}
 	word := func(c *websocket.Conn) map[string]any {

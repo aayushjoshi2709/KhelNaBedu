@@ -61,7 +61,17 @@ and restarts the backend.
 | `APPLE_TEAM_ID`, `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY` | Deleting an account also withdraws its Sign in with Apple access (`APPLE_PRIVATE_KEY` is the text of the .p8 key) |
 | `DELETED_KEEP_DAYS` | Days a deleted account's username, email, join date, Google or Apple sign-in id and the reports about it are kept (default 180, `0` keeps nothing). India's IT Rules 2021, rule 3(1)(h), ask intermediaries to keep registration details for 180 days, so take legal advice before setting it lower |
 | `TURN_URL`, `TURN_SECRET` | [Voice relay](#voice-relay); already set by `bootstrap.sh` |
-| `PUSH_URL` | Set to `off` to send no push notifications |
+| `PUSH_URL` | Set to `off` to send no push notifications, to phones or browsers |
+
+Web notifications need nothing set up. The server makes their key from
+`JWT_SECRET` and posts to each browser's own push service over HTTPS. A new
+`JWT_SECRET` means a new key. It also logs everyone out, which turns a
+browser's notifications off until the player turns them on again.
+
+Android app notifications go through Expo and Google, and need two files from
+one Firebase project (package `com.khelnabedu.app`): `app/google-services.json`,
+which is part of the app, and a service account key, which is secret: upload it
+to the Expo project as the FCM V1 key and never add it to git.
 
 The account deletion page that the store listings link to is `https://khelnabedu.com/delete-account`.
 

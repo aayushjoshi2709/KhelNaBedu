@@ -11,6 +11,9 @@ import (
 // played to the end. The human seat plays random legal moves too.
 func TestBotsFillAndFinishEveryGame(t *testing.T) {
 	for _, info := range games.All {
+		if games.NoSolo[info.ID] {
+			continue // TestConversationGamesWaitForAPerson
+		}
 		r := &RoomState{ID: "BOT01", GameID: info.ID, Auto: true, Open: true, Members: []*Member{}, Chat: []ChatMsg{}}
 		now := time.Now()
 		if err := r.join(1, "asha", "i1", "c1"); err != nil {

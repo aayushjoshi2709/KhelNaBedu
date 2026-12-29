@@ -14,6 +14,7 @@ import { DeletePage } from './src/screens/DeleteAccount';
 import { Verify } from './src/screens/Verify';
 import { Lobby } from './src/screens/Lobby';
 import { Room } from './src/screens/Room';
+import { Offline } from './src/offline/Offline';
 import { Conn } from './src/socket';
 import { Icon } from './src/icons';
 import { C, colorOf } from './src/theme';
@@ -65,6 +66,10 @@ export default function App() {
   const [elsewhere, setElsewhere] = useState(false); // this account was opened on another device
   const [attempt, setAttempt] = useState(0);
   const [unreached, setUnreached] = useState(false);
+  // Play with no network, over whatever screen it was opened from.
+  const [offline, setOffline] = useState<{ game?: string } | null>(null);
+  // Offline play was opened from a game on the Games tab: go back to that tab.
+  const [fromGames, setFromGames] = useState(false);
   const [tries, setTries] = useState(0);
   const verified = !!user && user.verified !== false;
   const seated = useRef(false);
@@ -73,6 +78,9 @@ export default function App() {
   // to an invite that opens a table arrives before the table's screen is up.
   const [asked, setAsked] = useState<number[]>([]);
   const askedAt = useRef('');
+  // The server drops an invite after ten minutes (InviteTTL), and a "no" never
+  // reaches the table: either way it stops expecting that friend.
+  const lapse = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
 
   const notify = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
@@ -184,6 +192,8 @@ export default function App() {
             break;
           case 'invited':
             setAsked((a) => (a.includes(m.to) ? a : [...a, m.to]));
+            clearTimeout(lapse.current[m.to]);
+            lapse.current[m.to] = setTimeout(() => setAsked((a) => a.filter((id) => id !== m.to)), 10 * 60 * 1000);
             notify(m.push ? 'Invite sent. Stay here; they may not see it soon.' : 'Invite sent');
             break;
           case 'missed': // invited while away, and the table is gone
@@ -213,6 +223,13 @@ export default function App() {
       setAsked([]);
     };
   }, [token, verified, attempt]);
+
+  // Sitting down at a table ends offline play.
+  useEffect(() => {
+    if (!room) return;
+    setOffline(null);
+    setFromGames(false);
+  }, [room?.id]);
 
   // An invite to the table this player has since sat down at is done with.
   useEffect(() => {
@@ -282,6 +299,8 @@ export default function App() {
       ) : (
         <DeletePage user={user} token={token} onAuth={onAuth} onDeleted={logout} onSignOut={() => { setToken(null); setUser(null); }} />
       );
+  } else if (offline) {
+    screen = <Offline start={offline.game} notify={notify} onExit={() => setOffline(null)} />;
   } else if (elsewhere && user) {
     screen = (
       <View style={s.elsewhere}>
@@ -308,6 +327,7 @@ export default function App() {
         <Icon name="wifi-off" size={56} color={C.dim} />
         <Text style={[ui.h1, { textAlign: 'center' }]}>Cannot reach the server</Text>
         <Btn big label="Try again" style={{ alignSelf: 'stretch' }} onPress={() => setTries((n) => n + 1)} />
+        <Btn big kind="ghost" label="Play offline" style={{ alignSelf: 'stretch' }} onPress={() => setOffline({})} />
       </View>
     );
   } else if (user && token && !verified) {
@@ -333,6 +353,7 @@ export default function App() {
         onBlocked={dropInvite}
         notify={notify}
         refreshUser={refreshUser}
+        onOffline={() => setOffline({})}
       />
     );
   } else {
@@ -351,6 +372,11 @@ export default function App() {
         onBlocked={dropInvite}
         refreshUser={refreshUser}
         kept={homeFriends}
+        openOnGames={fromGames}
+        onOffline={(game) => {
+          setFromGames(!!game);
+          setOffline({ game });
+        }}
       />
     );
   }
@@ -368,12 +394,15 @@ export default function App() {
                 {invite.name} wants to play{invite.game ? ` ${invite.game}` : ''}
               </Text>
               <Text style={[ui.dim, { textAlign: 'center' }]}>
-                {room ? 'Joining will take you out of this table.' : 'Join their table to play and talk.'}
+                {room ? 'Joining will take you out of this table.' : offline ? 'Joining closes offline play.' : 'Join their table to play and talk.'}
               </Text>
             </View>
             <Btn
               big
               label="Join them"
+              disabled={!online}
+              // Offline play closes once they are seated, not on the tap: the
+              // table may have filled or gone.
               onPress={() => {
                 conn?.send({ t: 'join', room: invite.room });
                 setInvite(null);

@@ -7,6 +7,7 @@
 // Needs local Postgres (database "gameroom") and Redis. Uses Redis db 9.
 import { spawn } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 
 const bin = process.argv[2];
 if (!bin) throw new Error('usage: node scripts/e2e.mjs <server binary>');
@@ -73,12 +74,13 @@ try {
   await start(8091);
   await start(8092, { DEV_PURCHASES: '1' });
   const tag = Date.now().toString(36).slice(-6);
-  const ra = await api(8091, '/api/register', { username: `asha_${tag}`, password: 'secret12' });
-  const rb = await api(8092, '/api/register', { username: `ravi_${tag}`, password: 'secret12' });
+  const ra = await api(8091, '/api/register', { username: `asha_${tag}`, password: 'secret12', email: `asha_${tag}@example.com` });
+  const rb = await api(8092, '/api/register', { username: `ravi_${tag}`, password: 'secret12', email: `ravi_${tag}@example.com` });
+  execFileSync('psql', ['-q', 'gameroom', '-c', `update users set verified = true where username in ('asha_${tag}', 'ravi_${tag}')`]);
   assert.equal(ra.status, 200);
   assert.equal(rb.status, 200);
   const [A, B] = [ra.data, rb.data];
-  assert.equal((await api(8091, '/api/register', { username: `ASHA_${tag}`, password: 'secret12' })).status, 409, 'duplicate name differing only by case');
+  assert.equal((await api(8091, '/api/register', { username: `ASHA_${tag}`, password: 'secret12', email: `other_${tag}@example.com` })).status, 409, 'duplicate name differing only by case');
   assert.equal((await api(8092, '/api/login', { username: `asha_${tag}`, password: 'wrong-pass' })).status, 401);
   assert.equal((await api(8092, '/api/me', null, A.token)).data.name, `asha_${tag}`, 'token from instance 1 works on instance 2');
 
@@ -90,7 +92,7 @@ try {
   const roomId = (await until('room created', () => a.log.find((m) => m.t === 'joined'))).room;
   b.send({ t: 'join', room: roomId });
   await until('both see two members', () => a.room?.members.length === 2 && b.room?.members.length === 2);
-  assert.ok((await api(8092, '/api/rooms')).data.some((r) => r.id === roomId && r.members === 2), 'lobby lists the table');
+  assert.ok(!(await api(8092, '/api/rooms')).data.some((r) => r.id === roomId), 'a private table is not listed');
 
   b.send({ t: 'chat', text: 'hello from instance 2' });
   await until('chat crosses instances', () => a.log.some((m) => m.t === 'chat' && m.m.text === 'hello from instance 2'));

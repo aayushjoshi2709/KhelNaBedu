@@ -3,28 +3,35 @@ import { Icon } from '../icons';
 import { Text } from '../text';
 import { C, SEAT, SEAT_MARK } from '../theme';
 import { Btn, Tap } from '../ui';
-import { Rows, SeatKey, type GameProps } from './shared';
+import { LUDO_SAFE } from '../rules';
+import { Rows, Scores, SeatKey, type GameProps } from './shared';
 
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
 const FACES = ['dice-multiple-outline', 'dice-1', 'dice-2', 'dice-3', 'dice-4', 'dice-5', 'dice-6'] as const;
 
-function Dice({ value, canRoll, onRoll }: { value: number; canRoll: boolean; onRoll: () => void }) {
+// The games played with a die. The table draws it under their board, outside
+// the part that scrolls, so no screen is too short for the Roll button.
+export const DICE_GAMES = ['snakes', 'ludo'];
+
+export function DiceBar({ gameId, g, me, disabled, act }: { gameId: string; g: any; me: number; disabled: boolean; act: (data: any) => void }) {
+  const mine = !g.over && g.turn === me;
+  const ludo = gameId === 'ludo';
   return (
-    <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', justifyContent: 'center', minHeight: 56 }}>
-      <View accessible accessibilityLabel={value ? `Dice shows ${value}` : 'Dice not rolled yet'}>
-        <Icon name={FACES[value] ?? FACES[0]} size={52} color={C.text} />
+    <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center', justifyContent: 'center', minHeight: 48 }}>
+      <View accessible accessibilityLabel={g.dice ? `Dice shows ${g.dice}` : 'Dice not rolled yet'}>
+        <Icon name={FACES[g.dice] ?? FACES[0]} size={48} color={C.text} />
       </View>
-      {canRoll && <Btn label="Roll dice" onPress={onRoll} />}
+      {mine && (!ludo || g.phase === 'roll') && <Btn label="Roll dice" disabled={disabled} onPress={() => act(ludo ? { roll: true } : {})} />}
+      {mine && ludo && g.phase === 'move' && <Text style={{ color: C.accent, fontSize: 14, flexShrink: 1 }}>Tap a highlighted token to move it</Text>}
     </View>
   );
 }
 
 // ---- Snakes & Ladders ----
 
-export function Snakes({ g, me, names, act, width }: GameProps) {
+export function Snakes({ g, me, names, width, hotSeat }: GameProps) {
   const size = Math.min(width, 520);
   const cell = size / 10;
-  const mine = !g.over && g.turn === me;
   const cells = [];
   for (let row = 9; row >= 0; row--) {
     for (let col = 0; col < 10; col++) {
@@ -58,16 +65,20 @@ export function Snakes({ g, me, names, act, width }: GameProps) {
       );
     }
   }
-  const waiting = g.pos.map((p: number, i: number) => (p === 0 ? i : -1)).filter((i: number) => i >= 0);
   return (
     <View style={{ gap: 12 }}>
       <Rows cols={10} cells={cells} />
       <Text style={{ color: C.dim, textAlign: 'center', fontSize: 14 }}>
-        {waiting.length ? `At the start: ${waiting.map((i: number) => (i === me ? 'you' : names[i])).join(', ')}` : ' '}
+        First to 100
         {g.msg === 'ladder' ? '  ·  Up the ladder!' : g.msg === 'snake' ? '  ·  Bitten by a snake!' : g.msg === 'over' ? '  ·  Needs the exact number' : ''}
       </Text>
-      <SeatKey seats={g.pos.map((_: number, i: number) => i)} names={names} me={me} />
-      <Dice value={g.dice} canRoll={mine} onRoll={() => act({})} />
+      {/* Each player's colour and mark, with the square they are on. */}
+      <Scores
+        scores={g.pos}
+        names={names}
+        me={hotSeat ? -1 : me}
+        marks={g.pos.map((_: number, i: number) => <Icon key={i} name={SEAT_MARK[i % SEAT_MARK.length]} size={14} color={SEAT[i]} />)}
+      />
     </View>
   );
 }
@@ -105,7 +116,6 @@ const HOME_RUN: RC[][] = [
 ];
 const YARD: RC[] = [[0, 0], [0, 9], [9, 9], [9, 0]];
 const FINISH: RC[] = [[7, 6], [6, 7], [7, 8], [8, 7]];
-const SAFE = [0, 8, 13, 21, 26, 34, 39, 47];
 
 function spot(seat: number, prog: number, token: number): RC {
   if (prog < 0) return [YARD[seat][0] + 2.5, YARD[seat][1] + 1.5 + token * 2];
@@ -114,7 +124,7 @@ function spot(seat: number, prog: number, token: number): RC {
   return FINISH[seat];
 }
 
-export function Ludo({ g, me, names, act, width }: GameProps) {
+export function Ludo({ g, me, names, act, width, hotSeat }: GameProps) {
   const size = Math.min(width, 520);
   const u = size / 15;
   const mine = !g.over && g.turn === me;
@@ -126,7 +136,7 @@ export function Ludo({ g, me, names, act, width }: GameProps) {
 
   const squares = TRACK.map(([r, c], i) => {
     const startOf = i % 13 === 0 ? i / 13 : -1;
-    return box(r, c, startOf >= 0 ? SEAT[startOf] : '#f4f5fb', `t${i}`, SAFE.includes(i) && startOf < 0 ? '★' : '');
+    return box(r, c, startOf >= 0 ? SEAT[startOf] : '#f4f5fb', `t${i}`, LUDO_SAFE.includes(i) && startOf < 0 ? '★' : '');
   });
   HOME_RUN.forEach((run, seat) => run.forEach(([r, c], i) => squares.push(box(r, c, SEAT[seat], `h${seat}${i}`))));
 
@@ -175,11 +185,8 @@ export function Ludo({ g, me, names, act, width }: GameProps) {
         {squares}
         {tokens}
       </View>
-      <Text style={{ color: mine && g.phase === 'move' ? C.accent : C.dim, textAlign: 'center', fontSize: 14 }}>
-        {mine && g.phase === 'move' ? 'Tap a highlighted token to move it' : note ?? ' '}
-      </Text>
-      <SeatKey seats={g.seats} names={names} me={me} />
-      <Dice value={g.dice} canRoll={mine && g.phase === 'roll'} onRoll={() => act({ roll: true })} />
+      <Text style={{ color: C.dim, textAlign: 'center', fontSize: 14 }}>{note ?? ' '}</Text>
+      <SeatKey seats={g.seats} names={names} me={hotSeat ? -1 : me} />
     </View>
   );
 }

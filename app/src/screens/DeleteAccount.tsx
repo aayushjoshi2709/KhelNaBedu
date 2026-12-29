@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { api } from '../api';
 import { appleAvailable, appleProof } from '../appleSignIn';
@@ -200,7 +200,7 @@ export function DeletePage({ user, token, onAuth, onDeleted, onSignOut }: {
     );
   }
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
       <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
         <View style={s.box}>
           <Text style={s.brand}>

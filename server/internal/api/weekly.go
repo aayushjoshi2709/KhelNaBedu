@@ -33,13 +33,15 @@ func (a *App) weekly(w http.ResponseWriter, r *http.Request) {
 		fail(w, 401, "Please log in again")
 		return
 	}
+	// The caller and every friend, so the app knows the caller's place wherever
+	// it is. Friends are read up to 500.
 	rows, err := a.db.Query(`
 		SELECT u.id, u.username, COALESCE(SUM(d.games), 0), COALESCE(SUM(d.wins), 0)
 		FROM users u LEFT JOIN daily d ON d.uid = u.id AND d.day >= $2::date
 		WHERE u.id = $1 OR u.id IN (
 			SELECT CASE WHEN a = $1 THEN b ELSE a END FROM friends WHERE accepted AND (a = $1 OR b = $1))
 		GROUP BY u.id, u.username
-		ORDER BY 3 DESC, 4 DESC, u.username LIMIT 50`, c.UID, weekStart(today()))
+		ORDER BY 3 DESC, 4 DESC, u.username LIMIT 501`, c.UID, weekStart(today()))
 	if err != nil {
 		fail(w, 500, "Could not load the week")
 		return

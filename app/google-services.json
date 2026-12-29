@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "805786009594",
+    "project_id": "khelnabedu",
+    "storage_bucket": "khelnabedu.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:805786009594:android:5244a3d6d601cf7d1dae43",
+        "android_client_info": {
+          "package_name": "com.khelnabedu.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "805786009594-n2ah60a64sfsofqa4qktd7mj3ful3l7v.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBcw4WlOSPNeMqaiOdvzGzWbQLelEu-96c"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "805786009594-n2ah60a64sfsofqa4qktd7mj3ful3l7v.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

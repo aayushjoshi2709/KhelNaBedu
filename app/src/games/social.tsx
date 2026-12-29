@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Text } from '../text';
 import { Icon } from '../icons';
@@ -44,28 +45,32 @@ function Progress({ at, total }: { at: number; total: number }) {
 
 export function Vibe({ g, me, names, act }: GameProps) {
   const picked = me >= 0 && g.picked[me];
+  // Which one was chosen here, so it stays marked until the other has chosen.
+  const [pick, setPick] = useState(-1);
+  useEffect(() => setPick(-1), [g.round]);
   return (
     <View style={{ gap: 16 }}>
-      <Progress at={g.round} total={g.total} />
+      <Progress at={g.reveal ? g.round : g.round - 1} total={g.total} />
       <Text style={s.question}>{g.q}</Text>
       {g.opts.map((opt: string, i: number) => {
         const who = g.reveal ? g.picks.map((v: number, p: number) => (v === i ? p : -1)).filter((p: number) => p >= 0) : [];
         return (
           <Tap
             key={i}
-            disabled={me < 0 || picked || g.reveal}
-            onPress={() => act({ pick: i })}
+            // The first tap counts: the server refuses a second, different one.
+            disabled={me < 0 || picked || g.reveal || (pick >= 0 && pick !== i)}
+            onPress={() => (setPick(i), act({ pick: i }))}
             style={({ pressed }) => [
               s.option,
               g.reveal && who.length > 0 && { borderColor: g.same ? C.good : C.lineHi, backgroundColor: g.same ? C.goodTint : C.cardHi },
-              !g.reveal && picked && { opacity: 0.5 },
+              !g.reveal && picked && (pick === i ? { borderColor: C.violet, backgroundColor: C.violetTint } : { opacity: 0.5 }),
               pressed && { backgroundColor: C.hi },
             ]}>
             <Text style={s.optionText}>{opt}</Text>
             <View style={s.dots}>
               {who.map((p: number) => (
                 <View key={p} style={[s.who, { backgroundColor: SEAT[p % SEAT.length] }]}>
-                  <Text style={s.whoText}>{(p === me ? 'You' : names[p])[0]}</Text>
+                  <Text style={s.whoText}>{names[p]?.[0]?.toUpperCase()}</Text>
                 </View>
               ))}
             </View>
@@ -83,7 +88,7 @@ export function Vibe({ g, me, names, act }: GameProps) {
               ? 'Pick one. Your answer stays hidden until you both choose.'
               : ''}
       </Text>
-      <Text style={s.tally}>Matches so far: {g.matches}</Text>
+      <Text style={s.tally}>Question {g.round} of {g.total} · Matches so far: {g.matches}</Text>
     </View>
   );
 }
@@ -114,6 +119,9 @@ export function ToD({ g, me, names, act }: GameProps) {
   return (
     <View style={{ gap: 16 }}>
       <Progress at={g.round - 1} total={g.total} />
+      <Text style={[ui.dim, { textAlign: 'center' }]}>
+        Round {Math.ceil(g.round / g.n)} of {g.total / g.n}
+      </Text>
       {g.phase === 'choose' ? (
         <>
           <Text style={s.question}>{mine ? 'Your turn. Truth or dare?' : `${who} is choosing…`}</Text>
@@ -156,7 +164,7 @@ const s = StyleSheet.create({
   question: { color: C.text, fontSize: 24, fontWeight: '800', textAlign: 'center', marginVertical: 6 },
   option: {
     flexDirection: 'row', alignItems: 'center', backgroundColor: C.card, borderRadius: 16, borderWidth: 1.5, borderColor: C.line,
-    paddingHorizontal: 16, minHeight: 64, borderBottomWidth: 3,
+    paddingHorizontal: 16, minHeight: 64,
   },
   optionText: { color: C.text, fontSize: 16, fontWeight: '700', flex: 1 },
   dots: { flexDirection: 'row', gap: 4 },
@@ -166,7 +174,6 @@ const s = StyleSheet.create({
   tally: { color: C.mute, textAlign: 'center', fontSize: 14, fontWeight: '700' },
   cardFace: {
     backgroundColor: C.cardHi, borderRadius: 20, borderWidth: 1.5, padding: 20, gap: 12, minHeight: 190, justifyContent: 'center',
-    borderBottomWidth: 4,
   },
   cardText: { color: C.text, fontSize: 24, fontWeight: '800', lineHeight: 28 },
   choice: {

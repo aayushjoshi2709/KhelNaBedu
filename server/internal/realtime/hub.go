@@ -434,8 +434,8 @@ func (h *Hub) List() []RoomInfo {
 		if r.Idle && r.StartAt == 0 && r.Game != nil && r.Game.Over {
 			continue // resting: nobody may be there
 		}
-		if !slices.ContainsFunc(r.Members, func(m Member) bool { return !m.Bot && m.Away == 0 }) {
-			continue // everyone has left
+		if !slices.ContainsFunc(r.Members, func(m Member) bool { return !m.Bot && m.Away == 0 && (!m.Bg || !games.NoSolo[r.GameID]) }) {
+			continue // everyone has left, or nobody at a conversation table is looking
 		}
 		out = append(out, RoomInfo{r.ID, r.Name, len(r.Members), maxMembers, r.GameID, r.Game != nil && !r.Game.Over, r.Auto})
 	}
@@ -775,7 +775,7 @@ func (c *Client) enter(id string) error {
 			return err
 		}
 		if m := r.member(c.id); m != nil {
-			m.Frame = frame
+			m.Frame, m.Bg = frame, c.away.Load()
 		}
 		return nil
 	})
@@ -883,7 +883,9 @@ func (c *Client) match(game string) {
 	if games.ByID(game) != nil {
 		pools = []string{game}
 	} else {
-		game = games.All[0].ID
+		// A new table for someone who named no game is one the computer can
+		// fill, so that a game starts however quiet it is.
+		game = "ludo"
 		for _, i := range mrand.Perm(len(games.All)) {
 			pools = append(pools, games.All[i].ID)
 		}

@@ -3,9 +3,9 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from './text';
 import { api } from './api';
 import { Icon } from './icons';
-import { C } from './theme';
+import { ART, C } from './theme';
 import type { User } from './types';
-import { Btn, Sheet, ui } from './ui';
+import { Btn, IconTile, Sheet, ui } from './ui';
 
 type Props = { visible: boolean; token: string; onClose: () => void; onBought: (u: User) => void };
 
@@ -35,9 +35,7 @@ export function Paywall({ visible, token, onClose, onBought }: Props) {
 
   return (
     <Sheet visible={visible} onClose={onClose}>
-      <View style={s.badge}>
-        <Icon name="advertisements-off" size={30} color={C.accent} />
-      </View>
+      <IconTile fill icon="advertisements-off" tint={ART[2]} size={56} />
       <Text style={ui.h1}>Play without ads, forever</Text>
       <View style={{ gap: 12 }}>
         {['No banners in the lobby or at tables', 'No full-screen ads between games', 'One payment, yours on every device'].map((line) => (
@@ -61,7 +59,6 @@ export function Paywall({ visible, token, onClose, onBought }: Props) {
 }
 
 const s = StyleSheet.create({
-  badge: { width: 56, height: 56, borderRadius: 16, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center' },
   perk: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   tick: { width: 22, height: 22, borderRadius: 11, backgroundColor: C.goodTint, alignItems: 'center', justifyContent: 'center' },
   tickText: { color: C.good, fontWeight: '900', fontSize: 14 },

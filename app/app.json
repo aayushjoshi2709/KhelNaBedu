@@ -23,6 +23,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.khelnabedu.app",
+      "googleServicesFile": "./google-services.json",
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",
@@ -54,6 +55,12 @@
       "expo-notifications",
       "expo-font"
     ],
-    "scheme": "khelnabedu"
+    "scheme": "khelnabedu",
+    "extra": {
+      "eas": {
+        "projectId": "8fcd7939-5c4f-4d9e-b9d6-7d9b397d0bdc"
+      }
+    },
+    "owner": "aayushjoshi2709"
   }
 }

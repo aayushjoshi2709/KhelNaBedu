@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { InstallButton } from '../InstallButton';
 import { Text, TextInput, type InputRef } from '../text';
 import { api } from '../api';
@@ -9,7 +9,7 @@ import { PROVIDER_NAME, providerToken, type Provider } from '../social';
 import { Icon, type IconName } from '../icons';
 import { C, FACE } from '../theme';
 import type { User } from '../types';
-import { Btn, ui, Tap } from '../ui';
+import { Btn, ShowToggle, ui, Tap } from '../ui';
 
 type Props = {
   onAuth: (token: string, user: User) => void;
@@ -22,12 +22,14 @@ type Props = {
 const TILES: IconName[] = ['forum', 'dice-5', 'handshake', 'microphone', 'drama-masks'];
 
 export function Auth({ onAuth, signInOnly, header }: Props) {
+  // The space above follows the window's height: as a share of its width it
+  // pushed the form off a wide screen.
+  const top = Math.min(64, useWindowDimensions().height * 0.06);
   const [mode, setMode] = useState<'login' | 'register'>(signInOnly ? 'login' : 'register');
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
-  const [focus, setFocus] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -88,8 +90,8 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
   if (reset) return <Reset start={username.trim()} onAuth={onAuth} onBack={() => setReset(false)} />;
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={s.wrap} keyboardShouldPersistTaps="handled">
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <ScrollView contentContainerStyle={[s.wrap, { paddingTop: top }]} keyboardShouldPersistTaps="handled">
         <View style={s.box}>
           {header ?? (
             <>
@@ -121,7 +123,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
             <View style={s.fieldBox}>
               <Text style={s.label}>Email</Text>
               <TextInput
-                style={[ui.input, focus === 'e' && s.focus, !!mailErr && s.bad]}
+                style={[ui.input, !!mailErr && s.bad]}
                 placeholder="you@example.com"
                 placeholderTextColor={C.mute}
                 keyboardType="email-address"
@@ -136,8 +138,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
                 onChangeText={(v) => (setEmail(v), setError(''))}
                 onSubmitEditing={() => userRef.current?.focus()}
                 blurOnSubmit={false}
-                onFocus={() => setFocus('e')}
-                onBlur={() => (setFocus(''), setTouched((t) => ({ ...t, e: true })))}
+                onBlur={() => setTouched((t) => ({ ...t, e: true }))}
                 accessibilityLabel="Email"
               />
               {mailErr ? <Text style={s.fieldErr}>{mailErr}</Text> : <Text style={s.hint}>We send a code here to confirm it is you</Text>}
@@ -147,7 +148,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
             <Text style={s.label}>Username</Text>
             <TextInput
               ref={userRef}
-              style={[ui.input, focus === 'u' && s.focus, !!userErr && s.bad]}
+              style={[ui.input, !!userErr && s.bad]}
               placeholder={reg ? 'Pick a username' : 'Your username'}
               placeholderTextColor={C.mute}
               autoCapitalize="none"
@@ -160,8 +161,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
               onChangeText={(v) => (setUsername(v), setError(''))}
               onSubmitEditing={() => passRef.current?.focus()}
               blurOnSubmit={false}
-              onFocus={() => setFocus('u')}
-              onBlur={() => (setFocus(''), setTouched((t) => ({ ...t, u: true })))}
+              onBlur={() => setTouched((t) => ({ ...t, u: true }))}
               accessibilityLabel="Username"
             />
             {userErr ? <Text style={s.fieldErr}>{userErr}</Text> : reg ? <Text style={s.hint}>3 to 16 letters, numbers or _</Text> : null}
@@ -171,7 +171,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
             <View>
               <TextInput
                 ref={passRef}
-                style={[ui.input, { paddingRight: 70 }, focus === 'p' && s.focus, !!passErr && s.bad]}
+                style={[ui.input, { paddingRight: 70 }, !!passErr && s.bad]}
                 placeholder={reg ? 'Make a password' : 'Your password'}
                 placeholderTextColor={C.mute}
                 secureTextEntry={!show}
@@ -184,13 +184,10 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
                 value={password}
                 onChangeText={(v) => (setPassword(v), setError(''))}
                 onSubmitEditing={() => valid && submit()}
-                onFocus={() => setFocus('p')}
-                onBlur={() => (setFocus(''), setTouched((t) => ({ ...t, p: true })))}
+                onBlur={() => setTouched((t) => ({ ...t, p: true }))}
                 accessibilityLabel="Password"
               />
-              <Tap style={s.show} onPress={() => setShow(!show)} hitSlop={14} accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'}>
-                <Text style={s.showText}>{show ? 'Hide' : 'Show'}</Text>
-              </Tap>
+              <ShowToggle show={show} onPress={() => setShow(!show)} />
             </View>
             {passErr ? <Text style={s.fieldErr}>{passErr}</Text> : reg ? <Text style={s.hint}>At least 6 characters</Text> : null}
           </View>
@@ -244,7 +241,7 @@ const s = StyleSheet.create({
   orLine: { flex: 1, height: 1, backgroundColor: C.line },
   orText: { color: C.mute, fontSize: 14, fontWeight: '700' },
   social: {
-    height: 52, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: C.card,
+    height: 54, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.cardHi,
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12,
   },
   socialText: { color: C.text, fontSize: 16, fontWeight: '700' },
@@ -253,12 +250,12 @@ const s = StyleSheet.create({
   hint: { color: C.mute, fontSize: 14, marginLeft: 4 },
   fieldErr: { color: C.bad, fontSize: 14, fontWeight: '600', marginLeft: 4 },
   bad: { borderColor: C.bad },
-  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingTop: '16%', paddingBottom: 24 },
+  wrap: { flexGrow: 1, alignItems: 'center', paddingHorizontal: 24, paddingBottom: 24 },
   box: { width: '100%', maxWidth: 380, gap: 12 },
   tiles: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginBottom: 16 },
   tile: {
-    width: 52, height: 52, borderRadius: 14, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1, borderColor: C.line, borderBottomWidth: 3, borderBottomColor: C.edge,
+    width: 52, height: 52, borderRadius: 16, backgroundColor: C.cardHi, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: C.line,
   },
   logo: { color: C.text, fontSize: 40, fontWeight: '900', textAlign: 'center', letterSpacing: -0.5 },
   tag: { color: C.dim, fontSize: 16, textAlign: 'center', marginBottom: 16 },
@@ -266,8 +263,6 @@ const s = StyleSheet.create({
   segItem: { flex: 1, height: 38, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
   segOn: { backgroundColor: C.hi },
   segText: { color: C.mute, fontWeight: '700', fontSize: 16 },
-  focus: { borderColor: C.violet },
-  show: { position: 'absolute', right: 14, top: 0, bottom: 0, justifyContent: 'center' },
   showText: { color: C.violet, fontWeight: '700', fontSize: 14 },
   error: { backgroundColor: C.badTint, borderRadius: 10, padding: 12 },
   errorText: { color: C.bad, fontSize: 14, fontWeight: '600' },

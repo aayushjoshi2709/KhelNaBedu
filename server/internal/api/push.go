@@ -15,12 +15,13 @@ import (
 
 // Push notifications. A phone registers its Expo push token after the player
 // allows notifications; the server sends through Expo's push service, which
-// relays to Apple and Google. Pushes are only about people the player knows:
+// relays to Apple and Google. A browser registers a subscription and is sent to
+// directly: see webpush.go. Pushes are only about people the player knows:
 // a friend request, a request accepted, a friend inviting them to play. Each
 // player chooses which of these reach them: see settings.go.
 //
-//	PUSH_URL  where pushes are posted (default: Expo's push service).
-//	          Set to "off" to send nothing.
+//	PUSH_URL  where pushes to phones are posted (default: Expo's push
+//	          service). Set to "off" to send nothing, to phones or browsers.
 
 const expoPushURL = "https://exp.host/--/api/v2/push/send"
 
@@ -56,7 +57,15 @@ func (a *App) pushRegister(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Could not save")
 		return
 	}
+	a.capDevices(c.UID)
 	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// capDevices keeps a player's ten latest phones and browsers, so that one
+// account cannot make a single push into thousands of requests.
+func (a *App) capDevices(uid int64) {
+	a.db.Exec(`DELETE FROM devices WHERE uid = $1 AND token NOT IN
+		(SELECT token FROM devices WHERE uid = $1 ORDER BY updated DESC, token LIMIT 10)`, uid)
 }
 
 // pushUnregister forgets a device, on log out or when the player turns
@@ -70,7 +79,8 @@ func (a *App) pushUnregister(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Token string `json:"token"`
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil {
+	// A browser's token is its endpoint, which can be long.
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req) != nil {
 		fail(w, 400, "That is not a push token")
 		return
 	}
@@ -85,7 +95,13 @@ type pushMsg struct {
 	Data  map[string]any `json:"data,omitempty"`
 	Sound string         `json:"sound,omitempty"`
 	TTL   int            `json:"ttl,omitempty"` // seconds; dropped if not delivered in them
+	// Android only: without it a push lands in a channel called Miscellaneous.
+	ChannelID string `json:"channelId,omitempty"`
 }
+
+// The channel the app makes when notifications are turned on (push.native.ts).
+// Android shows nothing sent to a channel that does not exist.
+const phoneChannel = "default"
 
 // pushGate is the key that stops one person buzzing another again too soon.
 func pushGate(kind string, from, to int64) string {
@@ -110,7 +126,7 @@ func (a *App) notify(to, from int64, kind, title, body string, data map[string]a
 	if !wanted {
 		return false
 	}
-	rows, err := a.db.Query(`SELECT token FROM devices WHERE uid = $1`, to)
+	rows, err := a.db.Query(`SELECT token, platform, p256dh, auth FROM devices WHERE uid = $1`, to)
 	if err != nil {
 		return false
 	}
@@ -120,14 +136,19 @@ func (a *App) notify(to, from int64, kind, title, body string, data map[string]a
 		life = int(realtime.InviteTTL / time.Second)
 	}
 	var msgs []pushMsg
+	var browsers []webSub
 	for rows.Next() {
-		var t string
-		if rows.Scan(&t) == nil {
-			msgs = append(msgs, pushMsg{To: t, Title: title, Body: body, Data: data, Sound: "default", TTL: life})
+		var t, platform, p256dh, auth string
+		switch {
+		case rows.Scan(&t, &platform, &p256dh, &auth) != nil:
+		case platform == "web":
+			browsers = append(browsers, webSub{t, p256dh, auth})
+		default:
+			msgs = append(msgs, pushMsg{To: t, Title: title, Body: body, Data: data, Sound: "default", TTL: life, ChannelID: phoneChannel})
 		}
 	}
 	rows.Close()
-	if len(msgs) == 0 {
+	if len(msgs) == 0 && len(browsers) == 0 {
 		return false
 	}
 	if quiet {
@@ -138,7 +159,18 @@ func (a *App) notify(to, from int64, kind, title, body string, data map[string]a
 	if ok, _ := a.rdb.SetNX(context.Background(), pushGate(kind, from, to), 1, 10*time.Minute).Result(); !ok {
 		return true // reachable, but they were told a moment ago
 	}
-	go a.sendPush(msgs)
+	if len(msgs) > 0 {
+		go a.sendPush(msgs)
+	}
+	if len(browsers) > 0 {
+		// The tag makes a newer push of a kind from a person replace the last.
+		message, _ := json.Marshal(map[string]any{"title": title, "body": body, "data": data, "tag": kind + "-" + strconv.FormatInt(from, 10)})
+		ttl, urgency := webTTL, "normal"
+		if kind == "invite" {
+			ttl, urgency = realtime.InviteTTL, "high"
+		}
+		go a.sendWeb(browsers, message, ttl, urgency)
+	}
 	return true
 }
 

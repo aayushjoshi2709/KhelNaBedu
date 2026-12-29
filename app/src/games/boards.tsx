@@ -101,7 +101,7 @@ export function Reversi({ g, me, names, act, width }: GameProps) {
   );
 }
 
-export function Dots({ g, me, names, act, width }: GameProps) {
+export function Dots({ g, me, names, act, width, hotSeat }: GameProps) {
   const N = 4;
   const dot = 12;
   const cell = (Math.min(width, 520) - dot * (N + 1)) / N;
@@ -135,7 +135,7 @@ export function Dots({ g, me, names, act, width }: GameProps) {
       mid.push(
         line('v', r * (N + 1) + c),
         <View key={`b${r}${c}`} style={[{ width: cell, height: cell, backgroundColor: owner ? SEAT[owner - 1] + '55' : 'transparent' }, center]}>
-          {!!owner && <Text style={{ color: C.text, fontWeight: '800' }}>{names[owner - 1]?.[0]?.toUpperCase()}</Text>}
+          {!!owner && <Text style={{ color: C.text, fontWeight: '800' }}>{hotSeat ? owner : names[owner - 1]?.[0]?.toUpperCase()}</Text>}
         </View>,
       );
     }
@@ -144,7 +144,7 @@ export function Dots({ g, me, names, act, width }: GameProps) {
   }
   return (
     <View style={{ gap: 12 }}>
-      <Scores scores={g.scores} names={names} me={me} />
+      <Scores scores={g.scores} names={names} me={hotSeat ? -1 : me} />
       <View style={{ alignSelf: 'center' }}>{rows}</View>
     </View>
   );
@@ -152,13 +152,13 @@ export function Dots({ g, me, names, act, width }: GameProps) {
 
 const FACES = ['🥭', '🏏', '🐯', '🦚', '🚂', '🪔', '🍛', '🎬'];
 
-export function Memory({ g, me, names, act, width }: GameProps) {
+export function Memory({ g, me, names, act, width, hotSeat }: GameProps) {
   const size = Math.min(width, 520);
   const cell = size / 4;
   const mine = !g.over && g.turn === me;
   return (
     <View style={{ gap: 12 }}>
-      <Scores scores={g.scores} names={names} me={me} />
+      <Scores scores={g.scores} names={names} me={hotSeat ? -1 : me} />
       <Rows
         cols={4}
         cells={g.show.map((v: number, i: number) => (

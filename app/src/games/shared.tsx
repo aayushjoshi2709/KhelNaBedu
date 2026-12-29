@@ -14,7 +14,13 @@ export type GameProps = {
   names: string[];
   act: (data: object) => void;
   width: number;
+  // One phone passed round: everyone is named and nobody is "You", and `me` is
+  // whoever's go it is.
+  hotSeat?: boolean;
 };
+
+// The seats boards with fixed piece colours use (Ludo sends its own in the state).
+export const BOARD_COLOURS: Record<string, number[]> = { connect4: [0, 2], tictactoe: [0, 3] };
 
 // A board's cells, `cols` to a row. One long wrapping row instead breaks on many
 // phones: cells of width / cols can add up to a hair more than the width, and the

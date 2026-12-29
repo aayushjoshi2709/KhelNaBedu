@@ -121,6 +121,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/verify", a.verifyEmail)
 	mux.HandleFunc("POST /api/verify/resend", a.resendCode)
 	mux.HandleFunc("POST /api/push/register", a.pushRegister)
+	mux.HandleFunc("POST /api/push/subscribe", a.authed(a.pushSubscribe))
 	mux.HandleFunc("POST /api/push/unregister", a.pushUnregister)
 	mux.HandleFunc("GET /api/account/delete", a.authed(a.deletionAsk))
 	mux.HandleFunc("POST /api/account/delete", a.authed(a.deleteAccount))
@@ -166,6 +167,9 @@ func adsOn() bool {
 func (a *App) config(w http.ResponseWriter, r *http.Request) {
 	ice := []map[string]any{{"urls": env("STUN_URL", "stun:stun.l.google.com:19302")}}
 	out := map[string]any{"signIn": append([]string{}, oauthProviders()...), "keepDays": keepDays(), "ads": adsOn()}
+	if pushURL() != "off" {
+		out["webPush"] = a.sitePublicKey() // what a browser subscribes with
+	}
 	if relay, ok := a.relay(r); ok {
 		ice = append(ice, relay)
 		out["turnTtl"] = int(turnTTL / time.Second) // seconds the login lasts

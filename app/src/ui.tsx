@@ -1,9 +1,26 @@
 import { createContext, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from './text';
 import { Icon, type IconName } from './icons';
 import { ART, C, FRAMES, MAX_W } from './theme';
 import { useLayout } from './layout';
+
+// useAndroidBack runs onBack for Android's back button or back swipe, which
+// otherwise closes the app. null leaves the button alone. A pop-up that is open
+// takes the press first. The web build has no such button.
+export function useAndroidBack(onBack: (() => void) | null) {
+  const latest = useRef(onBack);
+  latest.current = onBack;
+  const on = !!onBack;
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !on) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      latest.current?.();
+      return true;
+    });
+    return () => sub.remove();
+  }, [on]);
+}
 
 // useReducedMotion is whether the person has asked their device for less
 // movement. Nothing that only decorates should move then.
@@ -134,7 +151,8 @@ export function IconTile({ icon, tint, size = 44, solid, fill }: { icon: IconNam
 // Connection status strip, shown at the top of every screen. It waits a
 // moment before appearing so a quick reconnect (or app start) does not flash,
 // and confirms briefly when the connection is back.
-export function ConnBar({ online }: { online: boolean }) {
+// onOffline: offered beside the bar while there is no connection.
+export function ConnBar({ online, onOffline }: { online: boolean; onOffline?: () => void }) {
   const [state, setState] = useState<'ok' | 'down' | 'back'>('ok');
   const wasDown = useRef(false);
   useEffect(() => {
@@ -157,6 +175,11 @@ export function ConnBar({ online }: { online: boolean }) {
     <View accessibilityLiveRegion="polite" style={[s.conn, { backgroundColor: down ? C.badTint : C.goodTint }]}>
       {down ? <ActivityIndicator size="small" color={C.bad} /> : <Icon name="check-circle" size={16} color={C.good} />}
       <Text style={[s.connText, { color: down ? C.bad : C.good }]}>{down ? 'No connection. Trying again…' : 'Back online'}</Text>
+      {down && onOffline && (
+        <Tap style={s.connAction} onPress={onOffline} hitSlop={10} accessibilityRole="button">
+          <Text style={s.connActionText}>Play offline</Text>
+        </Tap>
+      )}
     </View>
   );
 }
@@ -280,7 +303,7 @@ export function Sheet({
   if (mid) {
     return (
       <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-        <KeyboardAvoidingView style={[s.dialogWrap, short && { padding: 8 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <KeyboardAvoidingView style={[s.dialogWrap, short && { padding: 8 }]} behavior="padding">
           <Pressable style={[StyleSheet.absoluteFill, s.backdrop]} onPress={onClose} accessibilityLabel="Close" />
           <View style={[s.dialog, tall && { height: '70%' }, short && { maxHeight: '100%' }]}>
             <Pressable onPress={onClose} hitSlop={8} style={s.dialogClose} accessibilityRole="button" accessibilityLabel="Close">
@@ -295,7 +318,7 @@ export function Sheet({
   }
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
         <Pressable style={s.backdrop} onPress={onClose} accessibilityLabel="Close" />
         <View style={[s.sheet, tall && { height: '62%' }]}>
           <View style={s.grab} />
@@ -327,8 +350,8 @@ export function BlockAsk({ name, note, onBlock, onCancel }: { name: string; note
             onPress={() => setReason(reason === id ? '' : id)}
             accessibilityRole="button"
             accessibilityState={{ selected: reason === id }}
-            style={[ui.pill, { backgroundColor: reason === id ? C.accent : C.cardHi, paddingVertical: 8, paddingHorizontal: 16 }]}>
-            <Text style={[ui.pillText, { color: reason === id ? C.onAccent : C.dim }]}>{label}</Text>
+            style={[ui.pill, { backgroundColor: reason === id ? C.violetTint : C.cardHi, borderWidth: 1.5, borderColor: reason === id ? C.violet : C.line, paddingVertical: 8, paddingHorizontal: 16 }]}>
+            <Text style={[ui.pillText, { color: reason === id ? C.text : C.dim }]}>{label}</Text>
           </Tap>
         ))}
       </View>
@@ -368,6 +391,24 @@ export function ToggleRow({ title, note, on, disabled, onPress }: { title: strin
   );
 }
 
+// Shows or hides what is typed in a password field; it sits at the field's end.
+export function ShowToggle({ show, onPress }: { show: boolean; onPress: () => void }) {
+  return (
+    <Tap style={s.show} onPress={onPress} hitSlop={14} accessibilityRole="button" accessibilityLabel={show ? 'Hide password' : 'Show password'}>
+      <Text style={s.showText}>{show ? 'Hide' : 'Show'}</Text>
+    </Tap>
+  );
+}
+
+// Marks a favourite friend on the corner of their picture, wherever they are listed.
+export function FavBadge() {
+  return (
+    <View style={s.favBadge}>
+      <Icon name="star" size={12} color={C.accent} />
+    </View>
+  );
+}
+
 // The "Close" under a pop-up's buttons. The sheet form needs it; the dialog
 // form has its own close button, and a second one only takes up room.
 export function SheetClose({ onPress }: { onPress: () => void }) {
@@ -380,9 +421,14 @@ export const ui = StyleSheet.create({
     backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 12, color: C.text,
     paddingHorizontal: 16, height: 52, fontSize: 16,
   },
-  card: {
-    backgroundColor: C.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: C.line,
-    borderBottomWidth: 3, borderBottomColor: C.edge,
+  // One border for every card: thin all round, with no heavier bottom edge.
+  card: { backgroundColor: C.card, borderRadius: 16, padding: 16, borderWidth: 1, borderColor: C.line },
+  // A card laid out as a row: a picture or icon, words, then what can be done.
+  row: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: C.card, borderRadius: 16, padding: 12, borderWidth: 1, borderColor: C.line },
+  // The large box a code is typed into.
+  codeInput: {
+    backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 12, color: C.text, height: 64,
+    fontSize: 32, fontWeight: '800', textAlign: 'center', letterSpacing: 8,
   },
   // Spacing scale: 2, 4, 6, 8, 12, 16, 20, 24, 32. Cards pad 16, rows gap 12.
   // Type scale: 12 caption, 14 small, 16 body, 18 title, 24 heading, 34 display,
@@ -410,7 +456,9 @@ const s = StyleSheet.create({
   label: { color: C.text, fontWeight: '800', fontSize: 16 },
   backdrop: { flex: 1, backgroundColor: 'rgba(4,6,16,0.72)' },
   sheet: {
-    backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingBottom: 24,
+    // Android draws pop-ups behind its navigation bar; 56 clears the one with
+    // three buttons (48), so the last line can be seen and pressed.
+    backgroundColor: C.card, borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingBottom: Platform.OS === 'android' ? 56 : 24,
     paddingTop: 12, gap: 12, width: '100%', maxWidth: MAX_W, alignSelf: 'center', borderTopWidth: 1, borderColor: C.line,
     marginTop: -24, maxHeight: '92%',
   },
@@ -432,5 +480,10 @@ const s = StyleSheet.create({
   },
   conn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 8 },
   connText: { fontSize: 14, fontWeight: '800' },
+  connAction: { borderRadius: 999, borderWidth: 1.5, borderColor: C.bad, paddingHorizontal: 12, paddingVertical: 3 },
+  connActionText: { color: C.text, fontSize: 14, fontWeight: '800' },
   grab: { width: 40, height: 4, borderRadius: 2, backgroundColor: C.lineHi, alignSelf: 'center', marginBottom: 6 },
+  show: { position: 'absolute', right: 14, top: 0, bottom: 0, justifyContent: 'center' },
+  showText: { color: C.violet, fontWeight: '700', fontSize: 14 },
+  favBadge: { position: 'absolute', right: -4, top: -4, width: 20, height: 20, borderRadius: 10, backgroundColor: C.card, alignItems: 'center', justifyContent: 'center' },
 });

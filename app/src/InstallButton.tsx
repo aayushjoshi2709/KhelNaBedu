@@ -25,7 +25,7 @@ export function InstallButton({ style }: { style?: StyleProp<ViewStyle> }) {
 const s = StyleSheet.create({
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 14, borderRadius: 17, borderWidth: 1,
-    borderColor: C.lineHi, backgroundColor: C.card,
+    borderColor: C.line, backgroundColor: C.card,
   },
   text: { color: C.text, fontSize: 14, fontWeight: '800' },
 });

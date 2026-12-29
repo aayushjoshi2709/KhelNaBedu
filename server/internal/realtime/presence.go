@@ -75,6 +75,14 @@ func (c *Client) setAway(away bool) {
 		return
 	}
 	c.hub.setWhere(c, c.room)
+	if c.room != "" { // the table may stop, or start again, being offered to newcomers
+		c.hub.update(c.room, func(r *RoomState) error {
+			if m := r.member(c.id); m != nil && m.Conn == c.cid && m.Bg != away {
+				m.Bg, r.changed = away, true
+			}
+			return nil
+		})
+	}
 	if !away {
 		c.hub.deliverInvites(c)
 	}

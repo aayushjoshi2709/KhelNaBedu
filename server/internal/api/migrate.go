@@ -93,6 +93,12 @@ func Migrate(db *sql.DB) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS devices_uid ON devices (uid)`); err != nil {
 		return err
 	}
+	// A browser's row holds its push endpoint as the token, and these two keys:
+	// see webpush.go.
+	if _, err := tx.Exec(`ALTER TABLE devices ADD COLUMN IF NOT EXISTS p256dh TEXT NOT NULL DEFAULT '',
+		ADD COLUMN IF NOT EXISTS auth TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
 	// Coins and the looks bought with them: see shop.go.
 	if _, err := tx.Exec(`ALTER TABLE users ADD COLUMN IF NOT EXISTS coins INTEGER NOT NULL DEFAULT 0,
 		ADD COLUMN IF NOT EXISTS frame TEXT NOT NULL DEFAULT '',
