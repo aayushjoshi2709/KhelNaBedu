@@ -1576,7 +1576,7 @@ const s = StyleSheet.create({
   nudgeAct: { color: C.violet, fontSize: 14, fontWeight: '700' },
   nudgeText: { color: C.dim, fontSize: 16, fontWeight: '600', flex: 1 },
   empty: { alignItems: 'center', gap: 8, paddingVertical: 24, borderRadius: 16, borderWidth: 1, borderColor: C.line, borderStyle: 'dashed' },
-  roomMeta: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  roomMeta: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   seatText: { color: C.mute, fontSize: 14, fontWeight: '700' },
   joinPill: {
     backgroundColor: C.accent, borderRadius: 10, height: 36, paddingHorizontal: 16, justifyContent: 'center',
@@ -1599,7 +1599,8 @@ const s = StyleSheet.create({
   rankNum: { color: C.mute, fontWeight: '800', fontSize: 16, textAlign: 'center' },
   leaderName: { color: C.text, flex: 1, fontWeight: '600', fontSize: 16 },
   wins: { color: C.dim, fontSize: 14, fontWeight: '700' },
-  sticky: { width: '100%', maxWidth: MAX_W, alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 8 },
+  // As far from what is under it (tabs, a banner, the window's edge) as from the sides.
+  sticky: { width: '100%', maxWidth: MAX_W, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 16 },
   tabs: {
     flexDirection: 'row', backgroundColor: C.card, borderTopWidth: 1, borderColor: C.line, paddingTop: 6, paddingBottom: 6,
     width: '100%', maxWidth: MAX_W, alignSelf: 'center',

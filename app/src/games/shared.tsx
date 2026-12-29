@@ -16,6 +16,21 @@ export type GameProps = {
   width: number;
 };
 
+// A board's cells, `cols` to a row. One long wrapping row instead breaks on many
+// phones: cells of width / cols can add up to a hair more than the width, and the
+// last cell of every row drops to the next one.
+export function Rows({ cols, cells }: { cols: number; cells: ReactNode[] }) {
+  return (
+    <View style={{ alignSelf: 'center' }}>
+      {Array.from({ length: Math.ceil(cells.length / cols) }, (_, r) => (
+        <View key={r} style={{ flexDirection: 'row' }}>
+          {cells.slice(r * cols, (r + 1) * cols)}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 // marks: something to show before each name, such as the colour they play.
 export function Scores({ scores, names, me, marks }: { scores: number[]; names: string[]; me: number; marks?: ReactNode[] }) {
   return (

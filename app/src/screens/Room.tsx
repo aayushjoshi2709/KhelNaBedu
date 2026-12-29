@@ -812,7 +812,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         {auto && ended && (!!room.startAt || !!room.rest) && (
           // Against the computer there is no chat bar under it: keep it clear
           // of the screen's edge and of a banner.
-          <View style={[s.row, room.solo && { paddingBottom: 8 }]}>
+          <View style={[s.row, room.solo && { paddingBottom: 16 }]}>
             <Btn
               big
               style={{ flex: 1 }}
@@ -966,6 +966,10 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                     </Tap>
                   );
                 })}
+                {/* Blanks, so a short last row starts at the left like the others. */}
+                {Array.from({ length: (3 - (grp.list.length % 3)) % 3 }, (_, i) => (
+                  <View key={`blank${i}`} style={{ width: s.game.width }} />
+                ))}
               </View>
             </View>
           ))}
@@ -1002,7 +1006,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         </ScrollView>
         <View style={s.chatRow}>
           <TextInput
-            style={[ui.input, { flex: 1, height: 44 }]}
+            style={[ui.input, { flex: 1, minWidth: 0, height: 44 }]}
             placeholder="Say something…"
             placeholderTextColor={C.mute}
             value={draft}

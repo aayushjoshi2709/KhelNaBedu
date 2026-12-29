@@ -3,7 +3,7 @@ import { Icon } from '../icons';
 import { Text } from '../text';
 import { C, SEAT, SEAT_MARK } from '../theme';
 import { Btn, Tap } from '../ui';
-import { SeatKey, type GameProps } from './shared';
+import { Rows, SeatKey, type GameProps } from './shared';
 
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
 const FACES = ['dice-multiple-outline', 'dice-1', 'dice-2', 'dice-3', 'dice-4', 'dice-5', 'dice-6'] as const;
@@ -61,7 +61,7 @@ export function Snakes({ g, me, names, act, width }: GameProps) {
   const waiting = g.pos.map((p: number, i: number) => (p === 0 ? i : -1)).filter((i: number) => i >= 0);
   return (
     <View style={{ gap: 12 }}>
-      <View style={{ width: size, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>{cells}</View>
+      <Rows cols={10} cells={cells} />
       <Text style={{ color: C.dim, textAlign: 'center', fontSize: 14 }}>
         {waiting.length ? `At the start: ${waiting.map((i: number) => (i === me ? 'you' : names[i])).join(', ')}` : ' '}
         {g.msg === 'ladder' ? '  ·  Up the ladder!' : g.msg === 'snake' ? '  ·  Bitten by a snake!' : g.msg === 'over' ? '  ·  Needs the exact number' : ''}

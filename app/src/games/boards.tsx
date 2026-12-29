@@ -2,7 +2,7 @@ import { Tap } from '../ui';
 import { View } from 'react-native';
 import { Text } from '../text';
 import { ART, C, SEAT } from '../theme';
-import { Scores, type GameProps } from './shared';
+import { Rows, Scores, type GameProps } from './shared';
 
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
 
@@ -11,8 +11,9 @@ export function TicTacToe({ g, me, act, width }: GameProps) {
   const cell = size / 3;
   const mine = !g.over && g.turn === me;
   return (
-    <View style={{ width: size, height: size, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>
-      {g.board.map((v: number, i: number) => (
+    <Rows
+      cols={3}
+      cells={g.board.map((v: number, i: number) => (
         <Tap
           key={i}
           disabled={!mine || v !== 0}
@@ -28,7 +29,7 @@ export function TicTacToe({ g, me, act, width }: GameProps) {
           </Text>
         </Tap>
       ))}
-    </View>
+    />
   );
 }
 
@@ -77,8 +78,9 @@ export function Reversi({ g, me, names, act, width }: GameProps) {
           <View key={c} accessibilityLabel={i ? 'White' : 'Black'} style={{ width: 14, height: 14, borderRadius: 7, backgroundColor: c, borderWidth: 1, borderColor: C.dim }} />
         ))}
       />
-      <View style={{ width: size, height: size, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>
-        {g.board.map((v: number, i: number) => {
+      <Rows
+        cols={8}
+        cells={g.board.map((v: number, i: number) => {
           const ok = mine && g.valid.includes(i);
           return (
             <Tap
@@ -93,7 +95,7 @@ export function Reversi({ g, me, names, act, width }: GameProps) {
             </Tap>
           );
         })}
-      </View>
+      />
       {!!g.msg && <Text style={{ color: C.dim, textAlign: 'center' }}>{g.msg}</Text>}
     </View>
   );
@@ -157,15 +159,16 @@ export function Memory({ g, me, names, act, width }: GameProps) {
   return (
     <View style={{ gap: 12 }}>
       <Scores scores={g.scores} names={names} me={me} />
-      <View style={{ width: size, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>
-        {g.show.map((v: number, i: number) => (
+      <Rows
+        cols={4}
+        cells={g.show.map((v: number, i: number) => (
           <Tap key={i} disabled={!mine || v !== -1} onPress={() => act({ i })} style={{ width: cell, height: cell, padding: 4 }}>
             <View style={[{ flex: 1, borderRadius: 10, backgroundColor: v === -1 ? C.cardHi : C.card, borderWidth: 1, borderColor: C.line }, center]}>
               <Text style={{ fontSize: cell * 0.45, color: C.dim }}>{v === -1 ? '?' : FACES[v]}</Text>
             </View>
           </Tap>
         ))}
-      </View>
+      />
     </View>
   );
 }

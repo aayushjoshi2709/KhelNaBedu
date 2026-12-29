@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { Text, TextInput } from '../text';
 import { C, SEAT } from '../theme';
 import { Btn, ui, Tap } from '../ui';
-import { Scores, TimeBar, useCountdown, type GameProps } from './shared';
+import { Rows, Scores, TimeBar, useCountdown, type GameProps } from './shared';
 
 const center = { alignItems: 'center', justifyContent: 'center' } as const;
 
@@ -46,11 +46,14 @@ export function Quiz({ g, me, names, act }: GameProps) {
 
 // ---- Word Scramble ----
 
-export function Scramble({ g, me, names, act }: GameProps) {
+export function Scramble({ g, me, names, act, width }: GameProps) {
   const left = useCountdown(g.ends);
   const [guess, setGuess] = useState('');
   useEffect(() => setGuess(''), [g.round]);
   const send = () => guess.trim() && act({ w: guess });
+  const letters: string[] = (g.reveal ? g.answer : g.letters).split('');
+  // The whole word stays on one line, however long it is and narrow the phone.
+  const tile = Math.min(38, Math.floor((width - 6 * (letters.length - 1)) / letters.length));
   return (
     <View style={{ gap: 12 }}>
       <Scores scores={g.scores} names={names} me={me} />
@@ -59,9 +62,9 @@ export function Scramble({ g, me, names, act }: GameProps) {
       </Text>
       {!g.reveal && <TimeBar left={left} total={25} />}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginVertical: 8 }}>
-        {(g.reveal ? g.answer : g.letters).split('').map((ch: string, i: number) => (
-          <View key={i} style={[{ width: 38, height: 46, borderRadius: 8, backgroundColor: g.reveal ? C.good : C.accent }, center]}>
-            <Text style={{ fontSize: 24, fontWeight: '900', color: '#1a1300' }}>{ch}</Text>
+        {letters.map((ch, i) => (
+          <View key={i} style={[{ width: tile, height: 46, borderRadius: 8, backgroundColor: g.reveal ? C.good : C.accent }, center]}>
+            <Text style={{ fontSize: tile < 34 ? 20 : 24, fontWeight: '900', color: '#1a1300' }}>{ch}</Text>
           </View>
         ))}
       </View>
@@ -73,7 +76,7 @@ export function Scramble({ g, me, names, act }: GameProps) {
         me >= 0 && (
           <View style={{ flexDirection: 'row', gap: 8 }}>
             <TextInput
-              style={[ui.input, { flex: 1 }]}
+              style={[ui.input, { flex: 1, minWidth: 0 }]} // without minWidth a web input will not narrow
               placeholder="Type the word"
               placeholderTextColor={C.dim}
               autoCapitalize="characters"
@@ -116,8 +119,9 @@ export function Tambola({ g, me, names, act, width }: GameProps) {
         </View>
       </View>
       <Text style={ui.dim}>{me >= 0 ? 'Your ticket' : `${names[0]}'s ticket`}</Text>
-      <View style={{ width: cell * 5, flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'center' }}>
-        {ticket.map((n) => {
+      <Rows
+        cols={5}
+        cells={ticket.map((n) => {
           const hit = g.called.includes(n);
           return (
             <View key={n} style={[{ width: cell, height: cell * 0.72, borderWidth: 1, borderColor: C.line, backgroundColor: hit ? C.good : C.card }, center]}>
@@ -125,7 +129,7 @@ export function Tambola({ g, me, names, act, width }: GameProps) {
             </View>
           );
         })}
-      </View>
+      />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
         {PRIZES.map(([key, label, points]) => {
           const by: number = g.claims[key];
