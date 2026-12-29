@@ -9,8 +9,9 @@ name: Deploy
 #   SSH_PRIVATE_KEY  a private key whose public half is in the server's
 #                    ~/.ssh/authorized_keys (a key made only for deploys)
 #   SSH_KNOWN_HOSTS  output of: ssh-keyscan <server address>
-# Optional repository variable (same page, Variables tab), the public id for
-# the Google sign-in button: GOOGLE_CLIENT_ID_WEB
+# Optional repository variable (same page, Variables tab; a secret of the same
+# name works too), the public id for the Google sign-in button:
+# GOOGLE_CLIENT_ID_WEB
 
 on:
   push:
@@ -25,16 +26,16 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
           cache-dependency-path: server/go.sum
       - run: go vet ./... && go test ./...
         working-directory: server
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 26
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci && npx tsc --noEmit
@@ -44,15 +45,18 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     env:
-      TAG: ${{ github.sha }}
+      # A tag of its own for every run: with the commit alone, running it again
+      # (after changing a variable, say) builds new images under an old name,
+      # and Kubernetes keeps the containers it has.
+      TAG: ${{ github.sha }}-${{ github.run_number }}.${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build images
         run: |
           docker build -t khelnabedu-server:$TAG server
           docker build -t khelnabedu-web:$TAG \
-            --build-arg EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB="${{ vars.GOOGLE_CLIENT_ID_WEB }}" \
+            --build-arg EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB="${{ vars.GOOGLE_CLIENT_ID_WEB || secrets.GOOGLE_CLIENT_ID_WEB }}" \
             app
 
       - name: Set up SSH
