@@ -9,9 +9,10 @@ images, copies them to the server over SSH and rolls them out.
 
 ## One-time setup
 
-1. **Server.** Copy `deploy/bootstrap.sh` to the server and run it as root. It
-   installs k3s and generates the database password and token-signing key as
-   the Kubernetes secret `khelnabedu`.
+1. **Server.** Copy `deploy/bootstrap.sh`, `deploy/firewall.sh` and
+   `deploy/traefik-config.yaml` to the server and run `bootstrap.sh` as root. It
+   installs k3s, generates the database password and token-signing key as
+   the Kubernetes secret `khelnabedu`, and turns on the [firewall](#firewall).
 2. **Deploy key.** Make a key used only for deploys and put its public half in
    the server's `~/.ssh/authorized_keys`:
 
@@ -41,7 +42,7 @@ k3s kubectl -n khelnabedu patch secret khelnabedu-optional --type merge -p '{"st
   "SMTP_HOST":"smtp.example.com", "SMTP_PORT":"587",
   "SMTP_FROM":"KhelNaBedu <hello@example.com>",
   "SMTP_USER":"...", "SMTP_PASS":"...",
-  "GOOGLE_CLIENT_IDS":"<web client id>,<android client id>,<ios client id>"
+  "GOOGLE_CLIENT_IDS":"<web client id>,<ios client id>"
 }}'
 k3s kubectl -n khelnabedu rollout restart deployment/server
 ```
@@ -72,9 +73,9 @@ it on GitHub as a repository **variable** (Settings > Secrets and variables >
 Actions > Variables) named `GOOGLE_CLIENT_ID_WEB`, then run the Deploy
 workflow again.
 
-The phone apps read `EXPO_PUBLIC_API_URL` (set it to `https://khelnabedu.com`),
-`EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID` and `EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS`
-when they are built.
+The phone apps read `EXPO_PUBLIC_API_URL` (set it to `https://khelnabedu.com`)
+when they are built. Android also reads `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB`, and
+iOS `EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS`.
 
 Facebook sign-in is switched off: its button was removed from the app. The
 backend still accepts it if `FACEBOOK_APP_ID` and `FACEBOOK_APP_SECRET` are set.
@@ -101,6 +102,22 @@ change the secret later, run the same command and then restart both:
 ```bash
 k3s kubectl -n khelnabedu rollout restart deployment/server deployment/turn
 ```
+
+## Firewall
+
+From the internet the server answers on SSH (22), the website (80 and 443) and
+the voice relay (3478, and UDP 49160-49200 for the audio). Everything else is
+closed, Kubernetes' own ports (6443, 10250, 8472) included. `firewall.sh` sets
+this up with `ufw`; to change a server that is already running:
+
+```bash
+ssh root@<your host> 'sh -s' < deploy/firewall.sh
+```
+
+`ufw status` lists what is open and `ufw disable` turns it off. Two rules live
+outside that list, in `/etc/ufw/after.init`: one closes Kubernetes' node ports,
+which `ufw` does not see, and one drops port 8472 even from the server itself.
+A second server in the cluster would need to be let through both.
 
 ## Useful commands on the server
 

@@ -1,6 +1,7 @@
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import { Platform } from 'react-native';
+import googleSheet from '../modules/google-sign-in';
 import { appleToken } from './appleSignIn';
 import { SIGN_IN } from './config';
 
@@ -24,15 +25,31 @@ function nonce(): string {
   return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
-// Google wants the reversed client id as the redirect scheme on phones.
+// Google wants the reversed client id as the redirect scheme on iPhones.
 function googleRedirect(clientId: string): string {
   if (web) return AuthSession.makeRedirectUri();
   return `${clientId.split('.').reverse().join('.')}:/oauthredirect`;
 }
 
+// Android uses Google's own account sheet. The token it gives is for the web
+// client, so that is the id an Android build needs.
+async function androidGoogleToken(webClientId: string): Promise<string | null> {
+  if (!googleSheet) throw new Error('Google sign-in is not set up yet');
+  try {
+    return await googleSheet.signIn(webClientId);
+  } catch (e: any) {
+    console.warn('Google sign-in:', e?.message);
+    // Some phones cannot do it (no usable Google services or account). The
+    // sign-in screen puts a message naming email, username or password under
+    // that box, so this one names none of them.
+    throw new Error('Google sign-in did not work on this phone. Try another way to sign in');
+  }
+}
+
 async function googleToken(): Promise<string | null> {
   const clientId = SIGN_IN.google;
   if (!clientId) throw new Error('Google sign-in is not set up yet');
+  if (Platform.OS === 'android') return androidGoogleToken(clientId);
   const redirectUri = googleRedirect(clientId);
   const request = new AuthSession.AuthRequest({
     clientId,
@@ -69,6 +86,11 @@ async function facebookToken(): Promise<string | null> {
   if (res.type === 'cancel' || res.type === 'dismiss') return null;
   if (res.type !== 'success' || !res.params.access_token) throw new Error('Facebook sign-in did not work. Try again');
   return res.params.access_token;
+}
+
+// Logging out also forgets the Google account last chosen on this phone.
+export async function forgetGoogle() {
+  await googleSheet?.signOut().catch(() => {});
 }
 
 // Opens the provider's own sign-in and returns the token the server checks.

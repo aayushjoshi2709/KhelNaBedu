@@ -9,6 +9,7 @@ import { InterstitialHost } from './src/ads';
 import { api } from './src/api';
 import { Paywall } from './src/Paywall';
 import { Auth } from './src/screens/Auth';
+import { forgetGoogle } from './src/social';
 import { DeletePage } from './src/screens/DeleteAccount';
 import { Verify } from './src/screens/Verify';
 import { Lobby } from './src/screens/Lobby';
@@ -206,6 +207,7 @@ export default function App() {
 
   const logout = async () => {
     await disablePush(token);
+    forgetGoogle();
     // Only the login that is ending is forgotten: another tab may have saved a different one.
     if (token && (await AsyncStorage.getItem('token')) === token) await AsyncStorage.removeItem('token');
     setElsewhere(false);

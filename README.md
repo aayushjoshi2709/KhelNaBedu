@@ -116,7 +116,7 @@ off until its ids are set, and its button then says it is not set up yet.
 
 | Provider | Server | App |
 |---|---|---|
-| Google | `GOOGLE_CLIENT_IDS` (comma-separated: web, Android, iOS client ids) | `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB`, `_ANDROID`, `_IOS`. Android: `app.config.js` registers the redirect scheme when `_ANDROID` is set at build time, and the Android client needs the custom URI scheme turned on under its Advanced settings (Google has it off for new clients) |
+| Google | `GOOGLE_CLIENT_IDS` (comma-separated: the web client id, and the iOS one) | `EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB` (web and Android), `_IOS`. Android shows Google's own account sheet (`app/modules/google-sign-in`); Google Cloud also needs an Android client with the package name and the SHA-1 of each signing key |
 | Apple | `APPLE_CLIENT_IDS` (the iOS bundle id, `com.khelnabedu.app`) | iOS only; needs the Sign in with Apple capability and a signing team |
 | Facebook | `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | `EXPO_PUBLIC_FACEBOOK_APP_ID`; add `fb<app id>` as a URL scheme in `app.json` |
 

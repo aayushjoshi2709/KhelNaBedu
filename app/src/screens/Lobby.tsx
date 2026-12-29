@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Easing, ScrollView, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { InstallButton } from '../InstallButton';
 import { Text, TextInput } from '../text';
 import { api, within } from '../api';
@@ -377,15 +377,34 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onDe
       })
       .catch((e) => setAddErr(e.message));
 
+  const loadBoards = () =>
+    Promise.all([
+      api<User[]>('/api/leaderboard').then(setLeaders),
+      api<typeof week>('/api/week', undefined, token).then(setWeek),
+    ]);
+  const loadRooms = () => api<RoomInfo[]>('/api/rooms').then(setRooms).finally(() => setRoomsReady(true));
   useEffect(() => {
     refreshUser();
-    api<User[]>('/api/leaderboard').then(setLeaders).catch(() => {});
-    api<typeof week>('/api/week', undefined, token).then(setWeek).catch(() => {});
-    const load = () => api<RoomInfo[]>('/api/rooms').then(setRooms).catch(() => {}).finally(() => setRoomsReady(true));
-    load();
-    const t = setInterval(load, 4000);
+    loadBoards().catch(() => {});
+    loadRooms().catch(() => {});
+    const t = setInterval(() => loadRooms().catch(() => {}), 4000);
     return () => clearInterval(t);
   }, []);
+  // The boards are on Me and are not polled: they are read again on opening it.
+  useEffect(() => {
+    if (tab === 'me') loadBoards().catch(() => {});
+  }, [tab]);
+  // Pulling down reads again what the tabs show. Phones only: in a browser the
+  // lists refresh themselves and reloading the page is its pull.
+  const [pulling, setPulling] = useState(false);
+  const pull = () => {
+    setPulling(true);
+    refreshUser();
+    const missionsAgain = api<Mission[]>('/api/missions', undefined, token).then(setMissions);
+    within(Promise.all([loadFriends(), loadRooms(), loadBoards(), missionsAgain]))
+      .catch(() => notify('Could not refresh. Check your connection.'))
+      .finally(() => setPulling(false));
+  };
 
   const gameOf = (id: string) => games.find((g) => g.id === id);
   const tintOf = (id: string) => SEAT[Math.max(0, games.findIndex((g) => g.id === id)) % SEAT.length];
@@ -484,7 +503,13 @@ export function Lobby({ user, token, conn, notify, online, games, onLogout, onDe
       <View style={{ flex: 1 }}>
       <ConnBar online={online} />
 
-      <ScrollView contentContainerStyle={[s.page, { maxWidth: pageMax }]}>
+      <ScrollView
+        contentContainerStyle={[s.page, { maxWidth: pageMax }]}
+        refreshControl={
+          Platform.OS === 'web' ? undefined : (
+            <RefreshControl refreshing={pulling} onRefresh={pull} tintColor={C.violet} colors={[C.violet]} progressBackgroundColor={C.cardHi} />
+          )
+        }>
         <TabFade key={tab}>
         {tab === 'home' && (
           <>

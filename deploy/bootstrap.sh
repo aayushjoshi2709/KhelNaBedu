@@ -45,10 +45,10 @@ elif [ -z "$(k3s kubectl -n khelnabedu get secret khelnabedu-optional -o jsonpat
   echo "Added TURN_SECRET to secret khelnabedu-optional"
 fi
 
-if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  ufw allow 80/tcp
-  ufw allow 443/tcp
-  ufw allow 3478
-  ufw allow 49160:49200/udp
+# The firewall: from outside, only SSH, the website and the voice relay.
+if [ -f "$(dirname "$0")/firewall.sh" ]; then
+  sh "$(dirname "$0")/firewall.sh"
+else
+  echo "firewall.sh is not next to this script, so the firewall was not set up"
 fi
 echo "Server is ready. Push to main to deploy."

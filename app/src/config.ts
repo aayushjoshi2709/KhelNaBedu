@@ -36,11 +36,12 @@ export const AD_UNITS = {
 };
 
 // Sign-in with Google and Facebook. Unset means that button says it is not
-// set up yet. Google needs one OAuth client id per platform.
+// set up yet. Android asks Google for a token for the web client, so it takes
+// the web client id; its own Android client only has to exist in Google Cloud.
 export const SIGN_IN = {
   google: Platform.select({
     web: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB,
-    android: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_ANDROID,
+    android: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_WEB,
     ios: process.env.EXPO_PUBLIC_GOOGLE_CLIENT_ID_IOS,
   }),
   facebook: process.env.EXPO_PUBLIC_FACEBOOK_APP_ID,

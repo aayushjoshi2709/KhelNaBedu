@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.khelnabedu.googlesignin'
+version = '1.0.0'
+
+android {
+  namespace 'com.khelnabedu.googlesignin'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}
+
+// Google's own libraries. credentials-play-services-auth ships the rule that
+// keeps it working in a shrunk release build. googleid stays on 1.1.x: 1.2 is
+// compiled with a Kotlin newer than this app's Kotlin 2.2 can read.
+dependencies {
+  implementation 'androidx.credentials:credentials:1.6.0'
+  implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+  implementation 'com.google.android.libraries.identity.googleid:googleid:1.1.1'
+}

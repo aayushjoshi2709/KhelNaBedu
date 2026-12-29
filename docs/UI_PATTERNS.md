@@ -30,7 +30,7 @@ Status: `todo` not audited yet · `done` audited and fixed · `ok` audited, noth
 | 15 | First-run guidance | A new user learns what the app is for and what to do first, in under 3 screens | Nielsen 10 | done | One welcome sheet on first open of Home: purpose plus three steps, shown once per account per device |
 | 16 | Empty states | Every empty list says why it is empty and offers the next step | Material | done | Friends, top players and chat were fine. Tables and Blocked players got a reason and a next step |
 | 17 | Motion | Screen and tab changes animate 150-300ms; motion explains where things came from | Material | done | Tab content fades and rises in over 180ms. Sheets slide. Entering and leaving a table still cuts |
-| 18 | Pull to refresh | Lists that can go stale refresh on pull | Platform convention (Jakob's law) | todo | Friends, Tables |
+| 18 | Pull to refresh | Lists that can go stale refresh on pull | Platform convention (Jakob's law) | done | Pulling down on a lobby tab reads it again, with a message if the server cannot be reached (phones; a browser's own pull reloads the page). The boards on Me were read once per visit to the lobby: they are read again on opening Me too. Sheets load when opened and tables are live. Tried on an iPhone 17e simulator, not on Android |
 | 19 | Peak and end | Make the best moment and the last moment feel good | Peak-end rule | todo | Win and "that was fun" cards are static |
 | 20 | Progress | Show how far along a game or flow is | Goal-gradient effect | todo | |
 | 21 | Platform conventions | Back gesture/button, safe areas, keyboard never covers the field | Jakob's law, HIG | todo | Android back button and keyboard unverified |
