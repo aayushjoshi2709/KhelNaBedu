@@ -105,6 +105,7 @@ func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.rdb.Del(ctx, fmt.Sprintf(keyReset, id), fmt.Sprintf(keyResetTry, id))
+	a.passForget(fmt.Sprintf(keyLoginName, id), fmt.Sprintf(keyLoginMail, id), fmt.Sprintf(keyChangeTry, id))
 	u, err := a.user(id)
 	if err != nil {
 		fail(w, 500, "Could not change the password. Try again")
@@ -138,9 +139,22 @@ func (a *App) passwordChange(w http.ResponseWriter, r *http.Request) {
 	}
 	// An account made with Google, Apple or Facebook has no password yet and
 	// may set its first one without a current password.
-	if hash != "" && bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Current)) != nil {
-		fail(w, 400, "Current password is not right")
-		return
+	if hash != "" {
+		// Someone holding the phone must not be able to find the password here.
+		wait, err := a.passTry(r.Context(), fmt.Sprintf(keyChangeTry, c.UID))
+		if err != nil {
+			log.Printf("change password %d: %v", c.UID, err)
+			fail(w, 500, "Could not change the password. Try again")
+			return
+		}
+		if wait > 0 {
+			tooManyTries(w, wait, "")
+			return
+		}
+		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Current)) != nil {
+			fail(w, 400, "Current password is not right")
+			return
+		}
 	}
 	next, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
@@ -151,5 +165,6 @@ func (a *App) passwordChange(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "Could not change the password. Try again")
 		return
 	}
+	a.passForget(fmt.Sprintf(keyLoginName, c.UID), fmt.Sprintf(keyLoginMail, c.UID), fmt.Sprintf(keyChangeTry, c.UID))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

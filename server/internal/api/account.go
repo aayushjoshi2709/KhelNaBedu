@@ -95,6 +95,18 @@ func (a *App) deleteAccount(w http.ResponseWriter, r *http.Request, c claims) {
 		}
 		appleClient = client
 	case hash != "":
+		// The same allowance as changing it: a right guess here would give the
+		// password away too.
+		wait, err := a.passTry(ctx, fmt.Sprintf(keyChangeTry, c.UID))
+		if err != nil {
+			log.Printf("delete account %d: %v", c.UID, err)
+			fail(w, 500, "Could not delete the account. Try again")
+			return
+		}
+		if wait > 0 {
+			tooManyTries(w, wait, "")
+			return
+		}
 		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(in.Password)) != nil {
 			fail(w, 403, "That password is not right")
 			return
@@ -112,6 +124,7 @@ func (a *App) deleteAccount(w http.ResponseWriter, r *http.Request, c claims) {
 	a.rdb.Del(context.Background(), try,
 		fmt.Sprintf(keyCode, c.UID), fmt.Sprintf(keyCodeTry, c.UID), fmt.Sprintf(keyCodeGate, c.UID),
 		fmt.Sprintf(keyReset, c.UID), fmt.Sprintf(keyResetTry, c.UID), fmt.Sprintf(keyResetGate, c.UID))
+	a.passForget(fmt.Sprintf(keyLoginName, c.UID), fmt.Sprintf(keyLoginMail, c.UID), fmt.Sprintf(keyChangeTry, c.UID))
 	a.hub.Gone(c.UID)
 	if appleClient != "" && in.AppleCode != "" && appleCanRevoke() {
 		if err := revokeApple(appleClient, in.AppleCode); err != nil {

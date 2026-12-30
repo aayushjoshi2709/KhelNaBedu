@@ -48,6 +48,8 @@ func TestLogInByNameOrEmail(t *testing.T) {
 	a := deletionApp(t)
 	a.testAccount(t, "Amy_1", "secret1") // email Amy_1@example.com
 	a.testAccount(t, "gina", "")         // signs in with Google: no password
+	// The names nobody has are counted under keys that outlive a test run.
+	a.passForget(loginKey(0, "nobody@example.com"), loginKey(0, ""))
 	logIn := func(login, password string) (int, map[string]any) {
 		return a.as(t, 0, "POST", "/api/login", map[string]string{"username": login, "password": password})
 	}

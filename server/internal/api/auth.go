@@ -62,7 +62,7 @@ type credentials struct {
 
 func (a *App) register(w http.ResponseWriter, r *http.Request) {
 	var c credentials
-	if json.NewDecoder(r.Body).Decode(&c) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c) != nil {
 		fail(w, 400, "Bad request")
 		return
 	}
@@ -108,7 +108,7 @@ func (a *App) register(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	var c credentials
-	if json.NewDecoder(r.Body).Decode(&c) != nil {
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&c) != nil {
 		fail(w, 400, "Bad request")
 		return
 	}
@@ -118,12 +118,24 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	// The box takes a username or an email address. The field keeps its old name
 	// for the apps already installed. No account is id 0.
 	id, _, _ := a.findLogin(c.Username)
-	err := a.db.QueryRow(`SELECT id, username, pass, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE id = $1`,
+	tries := loginKey(id, c.Username)
+	wait, err := a.passTry(r.Context(), tries)
+	if err != nil {
+		log.Printf("log in: %v", err)
+		fail(w, 500, "Could not log you in. Try again")
+		return
+	}
+	if wait > 0 {
+		tooManyTries(w, wait, otherWayIn(c.Username))
+		return
+	}
+	err = a.db.QueryRow(`SELECT id, username, pass, wins, played, ad_free, coalesce(email, ''), verified`+progressCols+` FROM users WHERE id = $1`,
 		id).Scan(&u.ID, &u.Name, &hash, &u.Wins, &u.Played, &u.AdFree, &u.Email, &u.Verified, &u.XP, &streak, &last, &u.Gain, &u.Bonus, &u.Coins, &u.Frame, &u.Freezes)
 	u.progress(streak, last)
 	if err != nil || bcrypt.CompareHashAndPassword([]byte(hash), []byte(c.Password)) != nil {
 		fail(w, 401, "Wrong username, email or password")
 		return
 	}
+	a.passForget(tries)
 	writeJSON(w, 200, map[string]any{"token": a.sign(u.ID, u.Name), "user": u})
 }
