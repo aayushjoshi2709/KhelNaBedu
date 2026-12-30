@@ -40,11 +40,14 @@ func dayKey(key string) string { return key + ":d" }
 
 // loginKey is where the tries at what was typed in the sign-in box are
 // counted. id is the account it names, or 0.
-func loginKey(id int64, login string) string {
+func (a *App) loginKey(id int64, login string) string {
 	login = strings.ToLower(strings.TrimSpace(login))
 	switch {
 	case id == 0:
-		sum := sha256.Sum256([]byte(login)) // no addresses in Redis keys
+		// No addresses in Redis keys, and which count a name falls in is the
+		// server's secret: else a made-up name could be picked to share an
+		// address's count, and so tell whether that address has an account.
+		sum := sha256.Sum256([]byte(a.mac("login:" + login)))
 		return fmt.Sprintf(keyLoginOther, binary.BigEndian.Uint16(sum[:2])%otherCounts)
 	case strings.Contains(login, "@"): // a username cannot hold one
 		return fmt.Sprintf(keyLoginMail, id)

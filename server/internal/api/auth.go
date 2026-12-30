@@ -118,7 +118,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	// The box takes a username or an email address. The field keeps its old name
 	// for the apps already installed. No account is id 0.
 	id, _, _ := a.findLogin(c.Username)
-	tries := loginKey(id, c.Username)
+	tries := a.loginKey(id, c.Username)
 	wait, err := a.passTry(r.Context(), tries)
 	if err != nil {
 		log.Printf("log in: %v", err)

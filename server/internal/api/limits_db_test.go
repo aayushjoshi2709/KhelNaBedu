@@ -105,7 +105,7 @@ func TestANameNobodyHasIsPausedTheSameWay(t *testing.T) {
 	b := make([]byte, 4)
 	rand.Read(b)
 	nobody := "no" + hex.EncodeToString(b)
-	a.passForget(loginKey(0, nobody)) // Redis outlives a test run
+	a.passForget(a.loginKey(0, nobody)) // Redis outlives a test run
 
 	a.wrong(t, "cal", passTries)
 	a.wrong(t, nobody, passTries)
@@ -122,11 +122,48 @@ func TestANameNobodyHasIsPausedTheSameWay(t *testing.T) {
 	}
 }
 
+// Which count a made-up name shares cannot be worked out without the server's
+// secret, or one could be picked to share the count of any address.
+func TestSharedCountsNeedTheSecret(t *testing.T) {
+	a, b := &App{secret: []byte("one")}, &App{secret: []byte("two")}
+	for i := range 20 {
+		name := fmt.Sprintf("nobody_%d", i)
+		if a.loginKey(0, name) != b.loginKey(0, name) {
+			return
+		}
+	}
+	t.Fatal("the counts do not depend on the secret")
+}
+
+// Past its limit a reset code is refused like any wrong one, or like a name
+// nobody has: else the refusals would pair a username with its email address.
+func TestResetRefusalsTellNothing(t *testing.T) {
+	a := deletionApp(t)
+	a.testAccount(t, "hal", "secret1")
+	reset := func(login string) (int, string) {
+		code, out := a.as(t, 0, "POST", "/api/password/reset", map[string]any{"login": login, "code": "000000", "password": "newpass1"})
+		why, _ := out["error"].(string)
+		return code, why
+	}
+	code, why := reset("nobody@example.com")
+	if code != 400 {
+		t.Fatalf("a name nobody has: %d %q", code, why)
+	}
+	for _, login := range []string{"hal", "hal@example.com"} {
+		for i := range codeMaxTry + 1 {
+			if got, said := reset(login); got != code || said != why {
+				t.Fatalf("%s, try %d: %d %q, want %d %q", login, i+1, got, said, code, why)
+			}
+		}
+	}
+}
+
 // Made-up names share a fixed number of counts, so that they cannot fill Redis.
 func TestMadeUpNamesCannotFillRedis(t *testing.T) {
+	a := &App{secret: []byte("secret")}
 	seen := map[string]bool{}
 	for i := range 50000 {
-		seen[loginKey(0, fmt.Sprintf("nobody_%d", i))] = true
+		seen[a.loginKey(0, fmt.Sprintf("nobody_%d", i))] = true
 	}
 	if len(seen) > otherCounts || len(seen) < otherCounts/2 {
 		t.Fatalf("%d names made %d counts", 50000, len(seen))

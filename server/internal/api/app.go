@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -23,6 +24,8 @@ type App struct {
 	rdb    *redis.Client
 	secret []byte
 	hub    *realtime.Hub
+
+	mailing *sync.WaitGroup // codes still on their way out
 }
 
 type User struct {
@@ -78,7 +81,7 @@ func env(k, def string) string {
 
 // New wires the HTTP side to the live tables.
 func New(db *sql.DB, rdb *redis.Client, secret []byte) *App {
-	a := &App{db: db, rdb: rdb, secret: secret, hub: realtime.NewHub(rdb)}
+	a := &App{db: db, rdb: rdb, secret: secret, hub: realtime.NewHub(rdb), mailing: &sync.WaitGroup{}}
 	a.hub.OnResult = a.recordResult
 	a.hub.AreFriends = a.areFriends
 	a.hub.Notify = a.notify

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -312,5 +314,53 @@ func TestSignUpSaysWhenNoCodeWent(t *testing.T) {
 	}
 	if out.CodeSent == nil || *out.CodeSent {
 		t.Errorf("no email went, but codeSent is %v", out.CodeSent)
+	}
+}
+
+// Asking for a reset code is answered without waiting for the mail: how long
+// the answer took would tell whether an address goes with a username.
+func TestForgotDoesNotWaitForTheMail(t *testing.T) {
+	a := deletionApp(t)
+	a.testAccount(t, "amy", "secret1") // email amy@example.com
+	release := make(chan struct{})
+	let := sync.OnceFunc(func() { close(release) })
+	sent := make(chan string, 4)
+	mg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		r.ParseForm()
+		sent <- r.PostForm.Get("to")
+	}))
+	defer mg.Close()
+	defer let() // or closing the server would wait for ever after a failure
+	t.Setenv("MAILGUN_API_BASE", mg.URL)
+	t.Setenv("MAILGUN_API_KEY", "test-key")
+	t.Setenv("MAILGUN_DOMAIN", "mg.example.com")
+	mailKeys := []string{mailKey(mailReset, "amy@example.com")}
+	a.rdb.Del(t.Context(), mailKeys...) // counted by address, so it outlives a run
+
+	answered := make(chan int, 1)
+	go func() {
+		code, _ := a.as(t, 0, "POST", "/api/password/forgot", map[string]string{"login": "amy"})
+		answered <- code
+	}()
+	select {
+	case code := <-answered:
+		if code != 200 {
+			t.Fatalf("forgot: %d", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answer waited for the mail")
+	}
+	let()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	a.WaitForMail(ctx)
+	select {
+	case to := <-sent:
+		if to != "amy@example.com" {
+			t.Errorf("mailed %q", to)
+		}
+	default:
+		t.Fatal("no code went")
 	}
 }

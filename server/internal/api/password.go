@@ -41,12 +41,31 @@ func (a *App) passwordForgot(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "Type your username or email")
 		return
 	}
+	// The code is sent without the answer waiting for it. An account just
+	// mailed is not mailed again, so a slower or faster answer would tell
+	// whether the address typed goes with the username typed before it.
 	if id, email, ok := a.findLogin(in.Login); ok && email != "" {
-		if err := a.sendReset(r.Context(), id, email); err != nil {
-			log.Printf("send reset code: %v", err)
-		}
+		ctx := context.WithoutCancel(r.Context())
+		a.mailing.Add(1)
+		go func() {
+			defer a.mailing.Done()
+			if err := a.sendReset(ctx, id, email); err != nil {
+				log.Printf("send reset code: %v", err)
+			}
+		}()
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// WaitForMail lets codes still on their way go before the server stops, for as
+// long as ctx allows.
+func (a *App) WaitForMail(ctx context.Context) {
+	done := make(chan struct{})
+	go func() { a.mailing.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // sendReset emails a fresh reset code, unless one has only just gone or the
@@ -57,6 +76,10 @@ func (a *App) sendReset(ctx context.Context, id int64, email string) error {
 	}
 	return a.sendNewCode(ctx, mailReset, email, fmt.Sprintf(keyReset, id), fmt.Sprintf(keyResetTry, id), "password reset")
 }
+
+// One answer to a wrong code, to a name nobody has and to too many tries. If
+// they differed, a stranger could find which email goes with a username.
+const badResetCode = "That code is wrong or too old. Check it, or go back for a new one"
 
 func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 	var in struct {
@@ -74,7 +97,7 @@ func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _, ok := a.findLogin(in.Login)
 	if !ok {
-		fail(w, 400, "That code is wrong or too old")
+		fail(w, 400, badResetCode)
 		return
 	}
 	ctx := r.Context()
@@ -86,12 +109,12 @@ func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 	}
 	if tries > codeMaxTry {
 		a.rdb.Del(ctx, fmt.Sprintf(keyReset, id))
-		fail(w, 429, "Too many wrong codes. Go back for a new one")
+		fail(w, 400, badResetCode)
 		return
 	}
 	want, err := a.rdb.Get(ctx, fmt.Sprintf(keyReset, id)).Result()
 	if err != nil || subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(in.Code))) != 1 {
-		fail(w, 400, "That code is wrong or too old")
+		fail(w, 400, badResetCode)
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
