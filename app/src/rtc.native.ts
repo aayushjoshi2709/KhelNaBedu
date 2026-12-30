@@ -16,7 +16,7 @@ export const rtc = {
   async getMic(): Promise<any> {
     if (Platform.OS === 'android') {
       const res = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.RECORD_AUDIO);
-      if (res !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Microphone permission was denied');
+      if (res !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Mic is blocked. Allow it in your phone settings.');
     }
     return lib.mediaDevices.getUserMedia({ audio: true, video: false });
   },

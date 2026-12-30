@@ -22,14 +22,23 @@ type Friend struct {
 	// friend played with most recently. A game played before we became
 	// friends counts too. Friends only.
 	LastPlay string `json:"lastPlay,omitempty"`
-	Tie      string `json:"tie,omitempty"` // recent players only: friend, sent, asked or ""
+	// Games the two of us have finished together, ever. Friends and recent
+	// players.
+	Games int    `json:"games,omitempty"`
+	Tie   string `json:"tie,omitempty"` // recent players only: friend, sent, asked or ""
 	// Recent players only: I turned down their request, so the app never
 	// suggests adding them. Adding them by hand still works.
 	Declined bool `json:"declined,omitempty"`
 	// Friends shown offline: an invite can still get to them, on their phone
 	// or in an app that is only in the background. Quiet hours are left out, as
 	// the list would then tell their time of day.
-	Reach  bool `json:"reach,omitempty"`
+	Reach bool `json:"reach,omitempty"`
+	// When they last asked me to play and had no answer (unix ms, friends only,
+	// for a day), so that the app can name them and offer to ask them back.
+	AskedMe int64 `json:"askedMe,omitempty"`
+	// Their table would not take me now: no seat left, or a game of strangers
+	// already running. Blocks are not counted (see Hub.CanSit).
+	Shut   bool `json:"shut,omitempty"`
 	hidden bool // chose to appear offline
 	phone  bool // has a phone to push to and has not muted invites
 }
@@ -47,7 +56,7 @@ func (a *App) friendList(me int64) (friendList, error) {
 	rows, err := a.db.Query(`SELECT u.id, u.username, f.accepted, f.a = $1,
 		CASE WHEN f.a = $1 THEN f.fav_a ELSE f.fav_b END, f.streak, coalesce(f.last_play::text, ''), u.hidden,
 		NOT u.mute_invites AND EXISTS (SELECT 1 FROM devices d WHERE d.uid = u.id),
-		coalesce(to_char(r.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), '')
+		coalesce(to_char(r.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), ''), coalesce(r.games, 0)
 		FROM friends f JOIN users u ON u.id = CASE WHEN f.a = $1 THEN f.b ELSE f.a END
 		LEFT JOIN recent r ON r.a = $1 AND r.b = u.id
 		WHERE (f.a = $1 OR f.b = $1) AND NOT (f.b = $1 AND NOT f.accepted AND
@@ -62,13 +71,14 @@ func (a *App) friendList(me int64) (friendList, error) {
 		var f Friend
 		var accepted, mine bool
 		var last, met string
-		if rows.Scan(&f.ID, &f.Name, &accepted, &mine, &f.Fav, &f.Streak, &last, &f.hidden, &f.phone, &met) != nil {
+		var games int
+		if rows.Scan(&f.ID, &f.Name, &accepted, &mine, &f.Fav, &f.Streak, &last, &f.hidden, &f.phone, &met, &games) != nil {
 			continue
 		}
 		f.Streak, f.Today = shownStreak(f.Streak, last, day), last == day
 		switch {
 		case accepted:
-			f.LastPlay = met
+			f.LastPlay, f.Games = met, games
 			out.Friends = append(out.Friends, f)
 		case mine:
 			out.Sent = append(out.Sent, f)
@@ -82,18 +92,21 @@ func (a *App) friendList(me int64) (friendList, error) {
 			ids[i] = f.ID
 		}
 		online, room, away := a.hub.Presence(ids)
+		asked := a.hub.Asked(me)
 		pushing := pushURL() != "off"
 		for i := range out.Friends {
 			f := &out.Friends[i]
+			f.AskedMe = asked[f.ID]
 			if !f.hidden {
 				f.Online, f.Room = online[i], room[i]
 			}
+			f.Shut = f.Room != "" && !a.hub.CanSit(f.Room, me)
 			f.Reach = !f.Online && (f.phone && pushing || away[i] && !f.hidden)
 		}
 	}
 	// Recent players. Only a friend's presence is shown; blocked people are left out.
 	rec, err := a.db.Query(`SELECT u.id, u.username,
-		EXISTS (SELECT 1 FROM declines d WHERE d.a = $1 AND d.b = r.b)
+		EXISTS (SELECT 1 FROM declines d WHERE d.a = $1 AND d.b = r.b), r.games
 		FROM recent r JOIN users u ON u.id = r.b
 		WHERE r.a = $1 AND NOT EXISTS (SELECT 1 FROM blocks k WHERE
 			(k.a = $1 AND k.b = r.b) OR (k.a = r.b AND k.b = $1))
@@ -116,12 +129,14 @@ func (a *App) friendList(me int64) (friendList, error) {
 	for rec.Next() {
 		var f Friend
 		var declined bool
-		if rec.Scan(&f.ID, &f.Name, &declined) != nil {
+		var games int
+		if rec.Scan(&f.ID, &f.Name, &declined, &games) != nil {
 			continue
 		}
 		if fr, ok := tie[f.ID]; ok {
 			f = fr
 		}
+		f.Games = games
 		f.Tie, f.Declined = kind[f.ID], declined && kind[f.ID] == ""
 		out.Recent = append(out.Recent, f)
 	}
@@ -207,6 +222,9 @@ func (a *App) friendRemove(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		_, err := a.db.Exec(`DELETE FROM friends WHERE (a = $1 AND b = $2) OR (a = $2 AND b = $1)`, me, other)
+		if err == nil {
+			a.hub.Parted(me, other)
+		}
 		return err
 	})
 }
@@ -260,7 +278,7 @@ func (a *App) friendChange(w http.ResponseWriter, r *http.Request, change func(m
 		}
 	}
 	if err := change(c.UID, req.ID); err != nil {
-		fail(w, 500, "Could not update friends")
+		fail(w, 500, "That did not work. Try again")
 		return
 	}
 	// Having a friend is one of the getting-started steps: accepting a request

@@ -72,7 +72,7 @@ export function Verify({ user, token, onDone, onLogout, onDeleted }: {
             <IconTile icon="email-check-outline" tint={C.accent} size={64} />
             <Text style={[ui.h1, { textAlign: 'center' }]}>{sent ? 'Check your email' : 'Confirm your email'}</Text>
             <Text style={[ui.dim, { textAlign: 'center' }]}>
-              {sent ? 'We sent a 6-digit code to' : sent === false ? 'We could not send your code yet to' : 'Enter the 6-digit code for'}{'\n'}
+              {sent ? 'We sent a 6-digit code to' : sent === false ? 'We could not send your code to' : 'Enter the 6-digit code for'}{'\n'}
               <Text style={{ color: C.text, fontWeight: '700' }}>{user.email}</Text>
             </Text>
           </View>

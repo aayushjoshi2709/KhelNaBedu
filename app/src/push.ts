@@ -4,7 +4,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, within } from './api';
 
-export type PushState = 'on' | 'off' | 'unavailable';
+// 'blocked': the browser or the phone refuses them, so the switch cannot turn
+// them on by itself.
+export type PushState = 'on' | 'off' | 'blocked' | 'unavailable';
 
 const KEY = 'pushToken'; // the address registered with the server
 // A browser's tabs share its storage and more than one player may use it, so the
@@ -23,7 +25,7 @@ export function pushHint(): string {
     (/iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   return apple
     ? 'To get notifications, add KhelNaBedu to your Home Screen (Share, then Add to Home Screen) and open it from there.'
-    : 'This browser cannot get notifications.';
+    : 'This browser cannot get notifications. Try Chrome.';
 }
 
 // In development the worker only shows pushes: otherwise it would answer with
@@ -109,6 +111,7 @@ export async function pushState(token: string): Promise<PushState> {
   if (!supported) return 'unavailable';
   // Fetched ahead: Safari wants the subscribing done while the tap is fresh.
   publicKey().catch(() => {});
+  if (Notification.permission === 'denied') return 'blocked';
   const on = Notification.permission === 'granted' && !!(await AsyncStorage.getItem(KEY)) && (await mine(token));
   return on ? 'on' : 'off';
 }
@@ -172,7 +175,8 @@ export async function turnPushOff(token: string): Promise<boolean> {
   return true;
 }
 
-// Runs cb with the push's kind ("friends" or "invite") when the player taps one.
+// Runs cb with the push's kind ("friends", "invite" or "ring") when the player
+// taps one.
 export function onPushTap(cb: (kind: string) => void): () => void {
   if (!supported) return () => {};
   // Opened by a tap while no window was up: sw.js says which in the address.

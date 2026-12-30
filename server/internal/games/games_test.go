@@ -31,7 +31,7 @@ func playOut(t *testing.T, g Game, n int) {
 			if turn >= 0 && p != turn {
 				continue
 			}
-			for _, mv := range BotMoves(g, p) {
+			for _, mv := range BotMoves(g, p, "medium") {
 				if g.Act(p, json.RawMessage(mv)) == nil {
 					break
 				}

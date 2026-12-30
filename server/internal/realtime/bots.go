@@ -11,7 +11,9 @@ import (
 // the table still lacks players, bots take the empty seats so a game can
 // start. Bots are members with negative ids and Bot set; clients label them.
 // They live in the room state like everything else, so any instance can move
-// them: whichever one ticks the room plays the bot's turn.
+// them: whichever one ticks the room plays the bot's turn. A solo table's
+// computer players are at the level it was opened with (RoomState.Level);
+// those that fill seats at other tables are medium.
 
 const (
 	botWait      = 6 * time.Second // how long a player waits before a bot sits down
@@ -65,6 +67,10 @@ func (r *RoomState) botTurn() (seats []int, turn int) {
 	return seats, turn
 }
 
+// The dice games walk their tokens for a while after a throw: a computer player
+// waits that out, so that it does not throw over a move still being shown.
+var botWalk = map[string]int64{"ludo": 1200, "snakes": 1200}
+
 // bots plays for the computer players. Called after every change and on
 // timer ticks, like auto.
 func (r *RoomState) bots(now time.Time) {
@@ -77,7 +83,7 @@ func (r *RoomState) bots(now time.Time) {
 	}
 	ms := now.UnixMilli()
 	if r.BotAt == 0 {
-		r.BotAt, r.changed = ms+botThinkMin+mrand.Int63n(botThinkSpan), true
+		r.BotAt, r.changed = ms+botWalk[r.GameID]+botThinkMin+mrand.Int63n(botThinkSpan), true
 		return
 	}
 	if ms < r.BotAt {
@@ -85,7 +91,7 @@ func (r *RoomState) bots(now time.Time) {
 	}
 	acted := false
 	for _, p := range seats {
-		for _, mv := range games.BotMoves(r.game, p) {
+		for _, mv := range games.BotMoves(r.game, p, r.Level) {
 			if r.game.Act(p, json.RawMessage(mv)) == nil {
 				acted = true
 				break
@@ -98,7 +104,7 @@ func (r *RoomState) bots(now time.Time) {
 	r.BotAt, r.changed = 0, true
 	if seats, turn = r.botTurn(); len(seats) > 0 {
 		if turn >= 0 && acted {
-			r.BotAt = ms + botThinkMin + mrand.Int63n(botThinkSpan)
+			r.BotAt = ms + botWalk[r.GameID] + botThinkMin + mrand.Int63n(botThinkSpan)
 		} else {
 			r.BotAt = ms + botPollMin + mrand.Int63n(botPollSpan)
 		}

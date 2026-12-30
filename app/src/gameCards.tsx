@@ -25,7 +25,7 @@ export function GameTile({ id, name, meta, tint, width, disabled, onPress }: {
         <Icon name={gameIcon(id)} size={120} color="rgba(255,255,255,0.10)" />
       </View>
       <IconTile solid icon={gameIcon(id)} tint={tint} size={64} />
-      <Text style={s.name} numberOfLines={1}>
+      <Text style={s.name} numberOfLines={2}>
         {name}
       </Text>
       <Text style={s.meta}>{meta}</Text>

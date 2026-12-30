@@ -111,8 +111,12 @@ func (a *App) resendCode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := a.user(c.UID)
-	if err != nil || u.Verified || u.Email == "" {
-		fail(w, 400, "Nothing to confirm")
+	if err == nil && u.Verified {
+		fail(w, 400, "Already confirmed. Log out, then log in")
+		return
+	}
+	if err != nil || u.Email == "" {
+		fail(w, 400, "Could not send a code. Try again")
 		return
 	}
 	switch err := a.sendCode(c.UID, u.Email); err {
@@ -121,7 +125,7 @@ func (a *App) resendCode(w http.ResponseWriter, r *http.Request) {
 	case errTooSoon:
 		fail(w, 429, "Wait a few seconds before asking again")
 	case errMailLimit:
-		fail(w, 429, "This email has had enough codes for today. Try again tomorrow")
+		fail(w, 429, "Too many codes sent today. Try again tomorrow")
 	default:
 		log.Printf("send code: %v", err)
 		fail(w, 502, "Could not send the email. Try again")

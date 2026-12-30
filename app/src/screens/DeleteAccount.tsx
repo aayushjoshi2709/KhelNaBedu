@@ -48,7 +48,7 @@ function WhatHappens({ keepDays }: { keepDays: number | null }) {
       <Lines rows={GOES} color={C.violet} />
       {!!keepDays && (
         <>
-          <Text style={ui.caption}>Kept for {keepDays} days, then erased</Text>
+          <Text style={ui.caption}>Kept for {keepDays} days, then deleted</Text>
           <Lines rows={STAYS} color={C.mute} />
         </>
       )}
@@ -108,7 +108,7 @@ export function DeleteAccount({ user, token, onDeleted, onCancel, onBusy, page }
       <Text style={ui.h1}>Delete your account?</Text>
       <Text style={ui.dim}>This cannot be undone.</Text>
       <WhatHappens keepDays={ask?.keepDays ?? null} />
-      {user.adFree && <Text style={s.note}>Your ad-free upgrade goes with the account.</Text>}
+      {user.adFree && <Text style={s.note}>You will also lose your ad-free upgrade.</Text>}
       {!!ask && !withApple && (
         <View style={{ gap: 6 }}>
           <Text style={s.label}>{ask.password ? 'Your password' : `Type your username, ${user.name}, to confirm`}</Text>
@@ -175,7 +175,7 @@ export function DeletePage({ user, token, onAuth, onDeleted, onSignOut }: {
         <IconTile icon="check-circle-outline" tint={C.good} size={64} />
         <Text style={[ui.h1, { textAlign: 'center' }]}>Your account has been deleted</Text>
         <Text style={[ui.dim, { textAlign: 'center' }]}>
-          {keepDays ? `Your sign-up details are kept for ${keepDays} days and then erased.` : 'Nothing of it is kept.'}
+          {keepDays ? `Your sign-up details are kept for ${keepDays} days and then deleted.` : 'Nothing of it is kept.'}
         </Text>
         <Btn kind="ghost" label="Go to KhelNaBedu" onPress={home} style={{ alignSelf: 'stretch' }} />
       </View>
@@ -192,7 +192,7 @@ export function DeletePage({ user, token, onAuth, onDeleted, onSignOut }: {
               KhelNa<Text style={{ color: C.accent }}>Bedu</Text>
             </Text>
             <Text style={ui.h1}>Delete your account</Text>
-            <Text style={ui.dim}>Sign in below, check what will be deleted, then confirm. In the app it is under Me, “Delete account”.</Text>
+            <Text style={ui.dim}>Log in below, check what will be deleted, then confirm. In the app it is under Me, “Delete account”.</Text>
             <WhatHappens keepDays={keepDays} />
           </View>
         }
@@ -206,7 +206,7 @@ export function DeletePage({ user, token, onAuth, onDeleted, onSignOut }: {
           <Text style={s.brand}>
             KhelNa<Text style={{ color: C.accent }}>Bedu</Text>
           </Text>
-          <Text style={ui.dim}>Signed in as {user.name}</Text>
+          <Text style={ui.dim}>Logged in as {user.name}</Text>
           <DeleteAccount
             page
             onBusy={setBusy}
@@ -220,7 +220,7 @@ export function DeletePage({ user, token, onAuth, onDeleted, onSignOut }: {
             }}
           />
           <Tap onPress={onSignOut} disabled={busy} hitSlop={12} style={s.other} accessibilityRole="button">
-            <Text style={s.note}>Not you? Sign in to another account</Text>
+            <Text style={s.note}>Not you? Log in to another account</Text>
           </Tap>
         </View>
       </ScrollView>

@@ -53,7 +53,14 @@
       "expo-web-browser",
       "expo-apple-authentication",
       "expo-notifications",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-audio",
+        {
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ]
     ],
     "scheme": "khelnabedu",
     "extra": {

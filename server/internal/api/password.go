@@ -74,7 +74,7 @@ func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _, ok := a.findLogin(in.Login)
 	if !ok {
-		fail(w, 400, "That code is not right")
+		fail(w, 400, "That code is wrong or too old")
 		return
 	}
 	ctx := r.Context()
@@ -86,28 +86,28 @@ func (a *App) passwordReset(w http.ResponseWriter, r *http.Request) {
 	}
 	if tries > codeMaxTry {
 		a.rdb.Del(ctx, fmt.Sprintf(keyReset, id))
-		fail(w, 429, "Too many wrong codes. Ask for a new code")
+		fail(w, 429, "Too many wrong codes. Go back for a new one")
 		return
 	}
 	want, err := a.rdb.Get(ctx, fmt.Sprintf(keyReset, id)).Result()
 	if err != nil || subtle.ConstantTimeCompare([]byte(want), []byte(strings.TrimSpace(in.Code))) != 1 {
-		fail(w, 400, "That code is not right")
+		fail(w, 400, "That code is wrong or too old")
 		return
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
-		fail(w, 500, "Could not change the password")
+		fail(w, 500, "Could not change the password. Try again")
 		return
 	}
 	// The code came by email, so the email is confirmed too.
 	if _, err := a.db.Exec(`UPDATE users SET pass = $2, verified = TRUE WHERE id = $1`, id, string(hash)); err != nil {
-		fail(w, 500, "Could not change the password")
+		fail(w, 500, "Could not change the password. Try again")
 		return
 	}
 	a.rdb.Del(ctx, fmt.Sprintf(keyReset, id), fmt.Sprintf(keyResetTry, id))
 	u, err := a.user(id)
 	if err != nil {
-		fail(w, 500, "Could not change the password")
+		fail(w, 500, "Could not change the password. Try again")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"token": a.sign(u.ID, u.Name), "user": u})
@@ -144,11 +144,11 @@ func (a *App) passwordChange(w http.ResponseWriter, r *http.Request) {
 	}
 	next, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
 	if err != nil {
-		fail(w, 500, "Could not change the password")
+		fail(w, 500, "Could not change the password. Try again")
 		return
 	}
 	if _, err := a.db.Exec(`UPDATE users SET pass = $2 WHERE id = $1`, c.UID, string(next)); err != nil {
-		fail(w, 500, "Could not change the password")
+		fail(w, 500, "Could not change the password. Try again")
 		return
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})

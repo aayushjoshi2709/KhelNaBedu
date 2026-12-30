@@ -12,7 +12,9 @@ import type { User } from '../types';
 import { Btn, ShowToggle, ui, Tap } from '../ui';
 
 type Props = {
-  onAuth: (token: string, user: User) => void;
+  // byPassword: the name is worth filling in next time.
+  onAuth: (token: string, user: User, byPassword?: boolean) => void;
+  last?: string | null; // who logged in here before, see App.tsx
   // For the account deletion page: sign in to an account that exists, never
   // make one, and show header instead of the welcome art.
   signInOnly?: boolean;
@@ -21,13 +23,14 @@ type Props = {
 
 const TILES: IconName[] = ['forum', 'dice-5', 'handshake', 'microphone', 'drama-masks'];
 
-export function Auth({ onAuth, signInOnly, header }: Props) {
+export function Auth({ onAuth, signInOnly, header, last }: Props) {
   // The space above follows the window's height: as a share of its width it
   // pushed the form off a wide screen.
   const top = Math.min(64, useWindowDimensions().height * 0.06);
-  const [mode, setMode] = useState<'login' | 'register'>(signInOnly ? 'login' : 'register');
+  // Someone who has logged in here before is most likely doing so again.
+  const [mode, setMode] = useState<'login' | 'register'>(signInOnly || last != null ? 'login' : 'register');
   const [email, setEmail] = useState('');
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(last ?? '');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
@@ -79,7 +82,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
     setError('');
     try {
       const res = await api<{ token: string; user: User; codeSent?: boolean }>(`/api/${mode}`, reg ? { email: email.trim(), username: username.trim(), password } : { username: username.trim(), password });
-      onAuth(res.token, { ...res.user, codeSent: res.codeSent });
+      onAuth(res.token, { ...res.user, codeSent: res.codeSent }, true);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -88,6 +91,16 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
   };
 
   if (reset) return <Reset start={username.trim()} onAuth={onAuth} onBack={() => setReset(false)} />;
+
+  // The two tabs share the name box, but not what may go in it.
+  const toTab = (m: 'login' | 'register') => {
+    if (m === 'register' && (name === last || name.includes('@'))) setUsername('');
+    else if (m === 'login' && /already has an account/.test(error)) setUsername(mail);
+    else if (m === 'login' && !username) setUsername(last ?? '');
+    setMode(m);
+    setError('');
+    setTouched({ e: false, u: false, p: false });
+  };
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
@@ -112,7 +125,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
           {!signInOnly && (
             <View style={s.seg}>
               {(['register', 'login'] as const).map((m) => (
-                <Tap key={m} style={[s.segItem, mode === m && s.segOn]} onPress={() => (setMode(m), setError(''), setTouched({ e: false, u: false, p: false }))}>
+                <Tap key={m} style={[s.segItem, mode === m && s.segOn]} onPress={() => toTab(m)}>
                   <Text style={[s.segText, mode === m && { color: C.text }]}>{m === 'register' ? 'New here' : 'Log in'}</Text>
                 </Tap>
               ))}
@@ -145,24 +158,24 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
             </View>
           )}
           <View style={s.fieldBox}>
-            <Text style={s.label}>Username</Text>
+            <Text style={s.label}>{reg ? 'Username' : 'Username or email'}</Text>
             <TextInput
               ref={userRef}
               style={[ui.input, !!userErr && s.bad]}
-              placeholder={reg ? 'Pick a username' : 'Your username'}
+              placeholder={reg ? 'Pick a username' : 'Your username or email'}
               placeholderTextColor={C.mute}
               autoCapitalize="none"
               autoCorrect={false}
               autoComplete={reg ? 'username-new' : 'username'}
               textContentType="username"
               returnKeyType="next"
-              maxLength={16}
+              maxLength={reg ? 16 : 254}
               value={username}
               onChangeText={(v) => (setUsername(v), setError(''))}
               onSubmitEditing={() => passRef.current?.focus()}
               blurOnSubmit={false}
               onBlur={() => setTouched((t) => ({ ...t, u: true }))}
-              accessibilityLabel="Username"
+              accessibilityLabel={reg ? 'Username' : 'Username or email'}
             />
             {userErr ? <Text style={s.fieldErr}>{userErr}</Text> : reg ? <Text style={s.hint}>3 to 16 letters, numbers or _</Text> : null}
           </View>
@@ -221,7 +234,7 @@ export function Auth({ onAuth, signInOnly, header }: Props) {
           ))}
           <Text style={s.foot}>
             {signInOnly
-              ? 'Signed up with Google or Apple and cannot sign in here? Use “Forgot password?” to set a password by email first.'
+              ? 'Signed up with Google or Apple and cannot log in here? Use “Forgot password?” to set a password by email first.'
               : 'Free to play · No phone number needed'}
           </Text>
           {!signInOnly && <InstallButton style={{ alignSelf: 'center' }} />}

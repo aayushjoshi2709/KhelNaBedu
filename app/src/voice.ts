@@ -1,3 +1,4 @@
+import { voiceChat } from './fx/sound';
 import { rtc } from './rtc';
 import type { IceServer } from './types';
 
@@ -18,6 +19,8 @@ export class Voice {
   // Moves on at every start and stop, so that one still waiting gives up.
   private run = 0;
   private renewal?: ReturnType<typeof setTimeout>;
+  // Whether this call has the phone's audio; the game sounds are told.
+  private held = false;
   on = false;
 
   constructor(
@@ -30,7 +33,11 @@ export class Voice {
   async start() {
     if (!rtc.available) throw new Error(rtc.reason);
     const run = ++this.run;
-    const stream = await rtc.getMic();
+    this.hold(true);
+    const stream = await rtc.getMic().catch((err) => {
+      if (run === this.run) this.hold(false);
+      throw err;
+    });
     await this.renew(run); // the relay login is in hand before anyone is called
     if (run !== this.run) {
       // Left while this was waiting: let the microphone go again.
@@ -70,6 +77,13 @@ export class Voice {
     for (const id of [...this.peers.keys()]) this.hangUp(id);
     this.stream?.getTracks().forEach((t: any) => t.stop());
     this.stream = null;
+    this.hold(false);
+  }
+
+  private hold(on: boolean) {
+    if (on === this.held) return;
+    this.held = on;
+    voiceChat(on);
   }
 
   // Call whenever the room changes, with the ids of members who have voice on.

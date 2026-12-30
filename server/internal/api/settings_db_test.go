@@ -135,6 +135,7 @@ func TestPushesFollowThePlayersChoices(t *testing.T) {
 	try("request", true, true)
 	a.as(t, bo, "POST", "/api/settings", map[string]any{"invites": false})
 	try("invite", false, false)
+	try("answer", false, false)
 	try("request", true, true)
 	try("accepted", true, true)
 	a.as(t, bo, "POST", "/api/settings", map[string]any{"invites": true, "friends": false})
@@ -146,7 +147,7 @@ func TestPushesFollowThePlayersChoices(t *testing.T) {
 	a.as(t, bo, "POST", "/api/settings", map[string]any{"friends": true, "quiet": true, "tz": -300})
 	night := time.Date(2026, 3, 5, 4, 0, 0, 0, time.UTC) // 11 p.m. for bo
 	day := time.Date(2026, 3, 5, 14, 0, 0, 0, time.UTC)  // 9 a.m.
-	for _, kind := range []string{"invite", "request", "accepted"} {
+	for _, kind := range []string{"invite", "answer", "request", "accepted"} {
 		_, atNight := a.wantsPush(bo, kind, night)
 		_, byDay := a.wantsPush(bo, kind, day)
 		if !atNight || byDay {
@@ -164,6 +165,7 @@ func TestPushesFollowThePlayersChoices(t *testing.T) {
 	// Nothing buzzes now. An invite still counts as reaching them, so that the
 	// answer does not tell the friend it is night there.
 	try("invite", true, false)
+	try("answer", true, false)
 	try("request", false, false)
 }
 
@@ -218,7 +220,7 @@ func TestSomeoneAppearingOfflineIsNotShownOrGivenAway(t *testing.T) {
 	// and nothing arrives.
 	host.WriteJSON(map[string]any{"t": "invite", "to": bo})
 	m := until(t, host, "an answer", func(m map[string]any) bool { return m["t"] == "invited" || m["t"] == "error" })
-	if m["msg"] != "They are offline and can't be notified right now" {
+	if m["msg"] != "They are offline. Try again later" {
 		t.Fatalf("inviting someone hidden with no phone: %v", m)
 	}
 	sent(t, got, false) // by now anything published for bo has been delivered

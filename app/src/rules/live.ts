@@ -31,7 +31,8 @@ export const rps: Rules = {
     rpsRound(g);
   },
   act: (g, p, data, _rnd, now) => {
-    if (g.reveal || g.picked[p] || !whole(data.m, 0, 2)) return BAD;
+    if (g.reveal || g.picked[p]) return 'You have already picked';
+    if (!whole(data.m, 0, 2)) return BAD;
     g.secret.Moves[p] = data.m;
     g.picked[p] = true;
     if (!g.picked[0] || !g.picked[1]) return;
@@ -137,14 +138,16 @@ export const quiz: Rules = {
       askQuiz(g, g.num, rnd, now);
       return;
     }
-    if (g.waiting || g.reveal || g.answered[p] || !whole(data.a, 0, 3)) return BAD;
+    if (g.answered[p]) return 'You have already answered';
+    if (g.reveal) return 'Time is up for this question';
+    if (g.waiting || !whole(data.a, 0, 3)) return BAD;
     g.secret.Picks[p] = data.a;
     g.answered[p] = true;
     if (data.a === g.secret.Correct) g.scores[p] += 10 + Math.max(0, Math.floor((g.secret.End - now) / 1000));
     if (g.turns || g.answered.every(Boolean)) showQuiz(g, now);
   },
-  // Now and then the computer takes a moment before answering.
-  moves: (g, p, rnd) => (g.reveal || g.answered[p] || rnd(3) === 0 ? [] : [{ a: rnd(4) }]),
+  // When a computer player answers, and with what, is up to its level (bots.ts).
+  moves: (g, p) => (g.reveal || g.answered[p] ? [] : [0, 1, 2, 3].map((a) => ({ a }))),
   wakeAt: (g) => (g.waiting || (g.turns && g.reveal) ? 0 : g.secret.End),
   tick: (g, rnd, now) => {
     if (!g.reveal) showQuiz(g, now);
@@ -199,7 +202,8 @@ export const scramble: Rules = {
       dealWord(g, g.round, rnd, now);
       return;
     }
-    if (g.waiting || g.reveal) return BAD;
+    if (g.reveal) return 'This word is already over';
+    if (g.waiting) return BAD;
     // Checked before it is used as text: a move is whatever the player sends.
     const w = data.w ?? '';
     if (typeof w !== 'string') return BAD;
@@ -208,8 +212,8 @@ export const scramble: Rules = {
     g.lastWin = p;
     showWord(g, now);
   },
-  // The computer is usually still thinking.
-  moves: (g, _p, rnd) => (g.reveal || rnd(7) !== 0 ? [] : [{ w: g.secret.Word }]),
+  // How long a computer player takes to see the word is up to its level (bots.ts).
+  moves: (g) => (g.reveal ? [] : [{ w: g.secret.Word }]),
   wakeAt: (g) => (g.waiting || (g.turns && g.reveal) ? 0 : g.secret.End),
   tick: (g, rnd, now) => {
     if (!g.reveal) showWord(g, now);

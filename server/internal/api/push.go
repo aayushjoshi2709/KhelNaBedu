@@ -54,7 +54,7 @@ func (a *App) pushRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, err := a.db.Exec(`INSERT INTO devices (token, uid, platform) VALUES ($1, $2, $3)
 		ON CONFLICT (token) DO UPDATE SET uid = $2, platform = $3, updated = now()`, req.Token, c.UID, req.Platform); err != nil {
-		fail(w, 500, "Could not save")
+		fail(w, 500, "Could not save. Try again")
 		return
 	}
 	a.capDevices(c.UID)
@@ -95,6 +95,8 @@ type pushMsg struct {
 	Data  map[string]any `json:"data,omitempty"`
 	Sound string         `json:"sound,omitempty"`
 	TTL   int            `json:"ttl,omitempty"` // seconds; dropped if not delivered in them
+	// Android holds a normal-priority push back while the phone sleeps.
+	Priority string `json:"priority,omitempty"`
 	// Android only: without it a push lands in a channel called Miscellaneous.
 	ChannelID string `json:"channelId,omitempty"`
 }
@@ -117,7 +119,8 @@ func (a *App) inviteOpened(to, from int64) {
 
 // notify sends one push to every device of a player and reports whether the
 // player can be told this way. kind and from limit repeats: the same person
-// can cause the same kind of push to someone once in ten minutes.
+// can cause the same kind of push to someone once in ten minutes, and a ring
+// once in four. The answer to a ring has no limit here.
 func (a *App) notify(to, from int64, kind, title, body string, data map[string]any) bool {
 	if pushURL() == "off" {
 		return false
@@ -130,10 +133,11 @@ func (a *App) notify(to, from int64, kind, title, body string, data map[string]a
 	if err != nil {
 		return false
 	}
-	// An invite that arrives after it has lapsed only misleads.
-	life := 0
-	if kind == "invite" {
-		life = int(realtime.InviteTTL / time.Second)
+	// What arrives after it has lapsed only misleads.
+	asking := kind == "invite" || kind == "ring" || kind == "answer"
+	life, priority := 0, ""
+	if asking {
+		life, priority = int(realtime.InviteTTL/time.Second), "high"
 	}
 	var msgs []pushMsg
 	var browsers []webSub
@@ -144,7 +148,7 @@ func (a *App) notify(to, from int64, kind, title, body string, data map[string]a
 		case platform == "web":
 			browsers = append(browsers, webSub{t, p256dh, auth})
 		default:
-			msgs = append(msgs, pushMsg{To: t, Title: title, Body: body, Data: data, Sound: "default", TTL: life, ChannelID: phoneChannel})
+			msgs = append(msgs, pushMsg{To: t, Title: title, Body: body, Data: data, Sound: "default", TTL: life, Priority: priority, ChannelID: phoneChannel})
 		}
 	}
 	rows.Close()
@@ -154,20 +158,37 @@ func (a *App) notify(to, from int64, kind, title, body string, data map[string]a
 	if quiet {
 		// Nothing buzzes at night. An invite still goes through, to wait in the
 		// app: refusing it would tell the friend what time it is there.
-		return kind == "invite"
+		return asking
 	}
-	if ok, _ := a.rdb.SetNX(context.Background(), pushGate(kind, from, to), 1, 10*time.Minute).Result(); !ok {
-		return true // reachable, but they were told a moment ago
+	// A ring has a limit of its own (realtime.RingGap), a little longer than
+	// this. Each answer uses up one ring, so rings bound answers too, and a ring
+	// can be answered long after it was made: two answers may come close together.
+	gap := 10 * time.Minute
+	if kind == "ring" {
+		gap = realtime.RingGap - time.Minute
+	}
+	if kind != "answer" {
+		if ok, _ := a.rdb.SetNX(context.Background(), pushGate(kind, from, to), 1, gap).Result(); !ok {
+			return true // reachable, but they were told a moment ago
+		}
 	}
 	if len(msgs) > 0 {
 		go a.sendPush(msgs)
 	}
 	if len(browsers) > 0 {
-		// The tag makes a newer push of a kind from a person replace the last.
-		message, _ := json.Marshal(map[string]any{"title": title, "body": body, "data": data, "tag": kind + "-" + strconv.FormatInt(from, 10)})
+		// The tag makes a newer push of a kind from a person replace the last,
+		// and an answer replace their invite.
+		tag := kind
+		if kind == "answer" {
+			tag = "invite"
+		}
+		message, _ := json.Marshal(map[string]any{"title": title, "body": body, "data": data, "tag": tag + "-" + strconv.FormatInt(from, 10)})
 		ttl, urgency := webTTL, "normal"
-		if kind == "invite" {
-			ttl, urgency = realtime.InviteTTL, "high"
+		if life > 0 {
+			ttl = time.Duration(life) * time.Second
+		}
+		if priority == "high" {
+			urgency = "high"
 		}
 		go a.sendWeb(browsers, message, ttl, urgency)
 	}

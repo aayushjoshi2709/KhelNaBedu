@@ -35,8 +35,15 @@ export function pushHint(): string {
 export async function refreshPush(_token: string): Promise<void> {}
 
 export async function pushState(_token: string): Promise<PushState> {
-  if (!lib()) return 'unavailable';
-  return (await AsyncStorage.getItem(KEY)) ? 'on' : 'off';
+  const N = lib();
+  if (!N) return 'unavailable';
+  const kept = !!(await AsyncStorage.getItem(KEY));
+  // The phone's own settings decide: a token kept from before says nothing once
+  // notifications are switched off there. It stays kept, so allowing them again
+  // reads as on.
+  const perm = await N.getPermissionsAsync().catch(() => null);
+  if (perm && !perm.granted) return kept || !perm.canAskAgain ? 'blocked' : 'off';
+  return kept ? 'on' : 'off';
 }
 
 // Asks the phone for permission, then registers this phone with the server.
@@ -85,7 +92,8 @@ export async function turnPushOff(token: string): Promise<boolean> {
   return true;
 }
 
-// Runs cb with the push's kind ("friends" or "invite") when the player taps one.
+// Runs cb with the push's kind ("friends", "invite" or "ring") when the player
+// taps one.
 export function onPushTap(cb: (kind: string) => void): () => void {
   const N = lib();
   if (!N) return () => {};

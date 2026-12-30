@@ -17,6 +17,9 @@ export type GameProps = {
   // One phone passed round: everyone is named and nobody is "You", and `me` is
   // whoever's go it is.
   hotSeat?: boolean;
+  // Told while something on the board is held and drawn out with a finger, so
+  // that the page around the board can be kept still.
+  onHold?: (held: boolean) => void;
 };
 
 // The seats boards with fixed piece colours use (Ludo sends its own in the state).
@@ -71,14 +74,15 @@ export function SeatKey({ seats, names, me }: { seats: number[]; names: string[]
   );
 }
 
-// Seconds left until a server deadline (unix ms), refreshed a few times a second.
-export function useCountdown(ends: number): number {
+// Seconds left until a deadline (unix ms), refreshed a few times a second.
+// heldAt is when the clock was stopped, for an offline game that is paused.
+export function useCountdown(ends: number, heldAt?: number): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(t);
   }, []);
-  return Math.max(0, (ends - now) / 1000);
+  return Math.max(0, (ends - (heldAt ?? now)) / 1000);
 }
 
 export function TimeBar({ left, total }: { left: number; total: number }) {

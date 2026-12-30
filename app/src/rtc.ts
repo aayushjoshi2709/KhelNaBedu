@@ -3,7 +3,7 @@ const players = new Map<number, HTMLAudioElement>();
 
 export const rtc = {
   available: typeof RTCPeerConnection !== 'undefined' && !!globalThis.navigator?.mediaDevices,
-  reason: 'This browser cannot do voice chat.',
+  reason: 'No voice chat in this browser. Try Chrome or Safari.',
   newPeer: (config: { iceServers: any[] }): any => new RTCPeerConnection(config),
   getMic: (): Promise<any> => navigator.mediaDevices.getUserMedia({ audio: true }),
   description: (d: any): any => d,

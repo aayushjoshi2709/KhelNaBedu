@@ -8,7 +8,7 @@ import (
 )
 
 // A lone player at an online table gets a bot, and every game can then be
-// played to the end. The human seat plays random legal moves too.
+// played to the end. The human seat is played too, by an easy computer's moves.
 func TestBotsFillAndFinishEveryGame(t *testing.T) {
 	for _, info := range games.All {
 		if games.NoSolo[info.ID] {
@@ -30,7 +30,7 @@ func TestBotsFillAndFinishEveryGame(t *testing.T) {
 				continue
 			}
 			started = true
-			for _, mv := range games.BotMoves(r.game, 0) { // the human, seat 0
+			for _, mv := range games.BotMoves(r.game, 0, "easy") { // the human, seat 0
 				// Through handle, as a real player's move arrives: that is
 				// what marks the game as played by a person.
 				if r.handle(1, "asha", inMsg{T: "act", Data: json.RawMessage(mv)}) == nil {

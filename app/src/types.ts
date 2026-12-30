@@ -1,3 +1,5 @@
+import type { Level } from './rules';
+
 export type User = {
   id: number; name: string; wins: number; played: number; adFree: boolean; email?: string; verified?: boolean;
   codeSent?: boolean; // only just after sign-up: whether its code could be emailed
@@ -23,6 +25,7 @@ export type Room = {
   game: any | null; // shape depends on the game; see src/games
   v: number;
   auto?: boolean; solo?: boolean; // an online table: no host, the game starts by itself
+  level?: Level; // how well the computer players play
   startAt?: number; // unix ms of the pending start, 0 if none
   rest?: boolean; // between games, waiting to be asked for the next one: nobody touched the last
   idle?: boolean;
@@ -35,14 +38,24 @@ export type Friend = {
   online: boolean;
   room: string;
   reach?: boolean; // shown offline, but an invite can still get to them
+  askedMe?: number; // when they last asked me to play and had no answer (unix ms)
+  shut?: boolean; // their table has no place for me just now
   fav?: boolean;
   streak?: number;
   today?: boolean;
   lastPlay?: string; // when we last finished a game together (UTC); friends only
+  games?: number; // games we have finished together, ever; friends and recent players
   tie?: 'friend' | 'sent' | 'asked' | '';
   declined?: boolean; // recent players only: I turned down their request
 };
-export type FriendList = { friends: Friend[]; requests: Friend[]; sent: Friend[]; recent?: Friend[]; xp?: number };
+export type FriendList = {
+  friends: Friend[];
+  requests: Friend[];
+  sent: Friend[];
+  recent?: Friend[];
+  xp?: number;
+  at?: number; // added here: when it was asked for, by this device's clock
+};
 // start marks a getting-started step: one of the one-time steps a new player sees before daily missions.
 export type Mission = { id: string; text: string; goal: number; have: number; xp: number; done: boolean; start?: boolean };
 export type ShopItem = { id: string; name: string; kind: string; price: number; owned: boolean };

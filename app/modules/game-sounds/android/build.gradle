@@ -1,0 +1,26 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.khelnabedu.gamesounds'
+version = '1.0.0'
+
+// The sounds are the files in app/assets/sounds (npm run sounds), copied into
+// this library's assets as it is built.
+def sounds = layout.buildDirectory.dir('generated/sounds').get().asFile
+def copySounds = tasks.register('copyGameSounds', Sync) {
+  from('../../../assets/sounds') { include '*.wav' }
+  into new File(sounds, 'game-sounds')
+}
+
+android {
+  namespace 'com.khelnabedu.gamesounds'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+  sourceSets.main.assets.srcDir sounds
+}
+
+tasks.named('preBuild') { dependsOn copySounds }

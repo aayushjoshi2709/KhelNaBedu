@@ -194,15 +194,24 @@ func (m *match) Winners() []int { return m.win }
 // OnTurn is the seat whose move it is, -1 when everyone plays at once.
 func (m *match) OnTurn() int { return m.turn }
 
-// BotMoves lists moves for player p to try, in order; the first one the game
-// accepts is played. Bots play legally but not well.
-func BotMoves(g Game, p int) (moves []string) {
+// Level is a computer player's level as the rules know it: "easy", "medium" or
+// "hard". Anything else, and nothing at all, is medium.
+func Level(s string) string {
+	if s == "easy" || s == "hard" {
+		return s
+	}
+	return "medium"
+}
+
+// BotMoves lists moves for player p to try, best first; the first one the game
+// accepts is played. level is how well it plays (see Level).
+func BotMoves(g Game, p int, level string) (moves []string) {
 	m, ok := g.(*match)
 	if !ok {
 		return nil
 	}
 	with(func(e *engine) {
-		s, err := e.bot(m.id, string(m.state), p)
+		s, err := e.bot(m.id, string(m.state), p, Level(level))
 		if err == nil {
 			err = json.Unmarshal([]byte(s), &moves)
 		}

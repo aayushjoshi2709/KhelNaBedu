@@ -44,7 +44,7 @@ func keyRoom(id string) string  { return "gr:room:" + id }
 func chanRoom(id string) string { return "gr:ch:" + id }
 func keyInst(id string) string  { return "gr:inst:" + id }
 
-var errNoRoom = userErr("That table no longer exists")
+var errNoRoom = userErr("Table not found. It may have closed")
 
 type RoomInfo struct {
 	ID      string `json:"id"`
@@ -142,7 +142,7 @@ func (h *Hub) listen() {
 				}
 				continue
 			}
-			if ctl.Invite != 0 { // a friend's invite, for whichever instance holds them
+			if ctl.Invite != 0 { // a friend's invite or ring, for whichever instance holds them
 				h.mu.Lock()
 				to := h.clients[ctl.Invite]
 				h.mu.Unlock()
@@ -348,7 +348,8 @@ func keyPool(game string) string { return "gr:mm:" + game }
 // listed in its game's matchmaking pool.
 // A solo table is an online table for one person and computer players: it is
 // never offered to matchmaking or listed in the lobby.
-func (h *Hub) create(name, game string, host int64, auto, solo bool) (string, error) {
+// Each of set fills in more of the table before it is first saved.
+func (h *Hub) create(name, game string, host int64, auto, solo bool, set ...func(*RoomState)) (string, error) {
 	if games.ByID(game) == nil {
 		game = games.All[0].ID
 	}
@@ -374,6 +375,9 @@ func (h *Hub) create(name, game string, host int64, auto, solo bool) (string, er
 		}
 		id := string(b)
 		r := &RoomState{ID: id, Name: name, Host: host, GameID: game, Members: []*Member{}, Chat: []ChatMsg{}, Auto: auto, Solo: solo, Open: auto && !solo, By: by}
+		for _, f := range set {
+			f(r)
+		}
 		blob, _ := r.encode()
 		ok, err := h.rdb.SetNX(ctx, keyRoom(id), blob, roomTTL).Result()
 		if err != nil {
@@ -588,6 +592,7 @@ type Client struct {
 	send chan []byte
 	hub  *Hub
 	room string // only touched by this client's read loop
+	solo bool   // that table is a game against the computer: the same
 	// deleted is set once the account is deleted: nothing more is taken from
 	// this connection, and its seat is not held.
 	deleted atomic.Bool
@@ -629,9 +634,9 @@ func (c *Client) kicked() {
 }
 
 // Gone ends a deleted account's connection, on whichever instance holds it,
-// frees its seat and drops the invites waiting for it.
+// frees its seat and drops the invites, rings and asks waiting for it.
 func (h *Hub) Gone(uid int64) {
-	h.rdb.Del(context.Background(), keyPending(uid))
+	h.rdb.Del(context.Background(), keyPending(uid), keyRings(uid), keyAsked(uid))
 	b, _ := json.Marshal(map[string]any{"gone": uid})
 	if err := h.rdb.Publish(context.Background(), chanCtl, b).Err(); err != nil {
 		log.Printf("tell instances account %d is gone: %v", uid, err)
@@ -652,7 +657,7 @@ func (h *Hub) forget(uid int64) {
 			if err != nil && !errors.Is(err, errNoRoom) {
 				log.Printf("clear deleted account %d off table %s: %v", uid, id, err)
 			}
-		} else if strings.HasPrefix(keys.Val(), "gr:pend:") {
+		} else if strings.HasPrefix(keys.Val(), "gr:pend:") || strings.HasPrefix(keys.Val(), "gr:rings:") || strings.HasPrefix(keys.Val(), "gr:asked:") {
 			h.rdb.HDel(ctx, keys.Val(), field)
 		}
 	}
@@ -786,8 +791,13 @@ func (c *Client) enter(id string) error {
 		}
 		return err
 	}
-	c.room = id
-	c.hub.setWhere(c, id)
+	c.room, c.solo = id, r.Solo
+	// Two at one table have nothing left to ask each other. One who is not
+	// looking has not been met yet: setAway sees to it when they come back.
+	if !c.away.Load() {
+		c.hub.together(c.id, r.present(c.id))
+	}
+	c.hub.setWhere(c, c.at())
 	c.send1(map[string]any{"t": "joined", "room": id, "chat": r.Chat})
 	c.sendRaw(r.snapshot())
 	return nil
@@ -826,8 +836,13 @@ func (c *Client) readPump() {
 				c.fail(err)
 			}
 		case "join":
+			// Back to a seat still held, as the app goes by itself when its line
+			// returns, is not arriving: nobody is told of it.
+			back := c.hub.holds(m.Room, c.id)
 			if err := c.enter(m.Room); err != nil {
 				c.fail(err)
+			} else if !back {
+				c.walkedIn()
 			}
 		case "quick":
 			c.match("")
@@ -838,7 +853,7 @@ func (c *Client) readPump() {
 				c.fail(userErr("That game needs another person"))
 				break
 			}
-			id, err := c.hub.create("", m.Game, c.id, true, true)
+			id, err := c.hub.create("", m.Game, c.id, true, true, func(r *RoomState) { r.Level = games.Level(m.Level) })
 			if err == nil {
 				err = c.enter(id)
 			}
@@ -846,7 +861,17 @@ func (c *Client) readPump() {
 				c.fail(err)
 			}
 		case "invite":
-			if err := c.invite(m.To, m.Game); err != nil {
+			if err := c.invite(m.To, m.Game, false, false); err != nil {
+				c.fail(err)
+			}
+		case "ring":
+			if err := c.ring(m.To); err != nil {
+				c.fail(err)
+			}
+		case "later": // "not now" to what a friend asked
+			c.hub.answered(c.id, m.To)
+		case "answer": // to a friend's ring
+			if err := c.answer(m.To); err != nil {
 				c.fail(err)
 			}
 		case "leave":

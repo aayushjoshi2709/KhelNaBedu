@@ -45,7 +45,11 @@ func (a *App) wantsPush(uid int64, kind string, now time.Time) (wanted, quiet bo
 		Scan(&muteInvites, &muteFriends, &tz) != nil {
 		return false, false
 	}
-	wanted = !(kind == "invite" && muteInvites || kind != "invite" && muteFriends)
+	// A ring is an invite without a table and an answer is one that was asked
+	// for, so both follow the invites switch.
+	asking := kind == "invite" || kind == "ring" || kind == "answer"
+	friendly := kind == "request" || kind == "accepted"
+	wanted = !(asking && muteInvites || friendly && muteFriends)
 	return wanted, tz.Valid && quietAt(now, int(tz.Int64))
 }
 
@@ -94,7 +98,7 @@ func (a *App) setSettings(w http.ResponseWriter, r *http.Request, c claims) {
 			WHEN quiet_tz IS NOT NULL THEN coalesce($6::int, quiet_tz)
 		END
 		WHERE id = $1`, c.UID, req.Hidden, req.Invites, req.Friends, req.Quiet, req.TZ); err != nil {
-		fail(w, 500, "Could not save")
+		fail(w, 500, "Could not save. Try again")
 		return
 	}
 	a.getSettings(w, r, c)

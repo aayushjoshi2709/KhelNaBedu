@@ -82,14 +82,15 @@ func (a *App) block(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.db.Exec(`INSERT INTO blocks (a, b) SELECT $1, id FROM users WHERE id = $2 ON CONFLICT DO NOTHING`, c.UID, req.ID); err != nil {
-		fail(w, 500, "Could not block that player")
+		fail(w, 500, "Could not block them. Try again")
 		return
 	}
 	a.db.Exec(`DELETE FROM friends WHERE (a = $1 AND b = $2) OR (a = $2 AND b = $1)`, c.UID, req.ID)
+	a.hub.Parted(c.UID, req.ID)
 	if reportReasons[req.Reason] {
 		if err := a.report(c.UID, req.ID, req.Reason); err != nil {
 			log.Printf("report by %d about %d: %v", c.UID, req.ID, err)
-			fail(w, 500, "Could not send the report. Try again")
+			fail(w, 500, "Blocked, but the report was not sent. Try again")
 			return
 		}
 	}

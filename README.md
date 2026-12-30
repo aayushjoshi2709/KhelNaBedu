@@ -76,7 +76,7 @@ set per game (`gr:mm:<game>`), so matching works across instances.
 
 If a player is still short of opponents after 6 seconds, computer players take
 the empty seats (`server/internal/realtime/bots.go`). They are labelled BOT in the app, play
-legal but simple moves, leave when the last person leaves, and games against
+at Medium (see below), leave when the last person leaves, and games against
 them do not count on the leaderboard. None sits down to the three conversation
 games: their tables wait for a person, and after the same 6 seconds the app
 offers a lone player a game of Quick Ludo instead.
@@ -85,8 +85,17 @@ offers a lone player a game of Quick Ludo instead.
 
 Every game except the three conversation games has "Play with computer". It
 opens a solo table (`Solo` in `server/internal/realtime/room.go`): a bot sits down immediately,
-nobody else can join, and it is never listed or matched. Bots pick random
-legal moves; results against bots are not counted.
+nobody else can join, and it is never listed or matched. Results against bots
+are not counted.
+
+Computer players are Easy, Medium or Hard, asked in a sheet of its own when
+the game is started, the last choice first among them (Snakes & Ladders and
+Rock Paper Scissors are luck, so they have no levels).
+They live in `app/src/rules/bots.ts` and see only what a person at the table
+could; in Quiz Rush and Word Scramble, which are simulated, the level is how
+soon and how often rightly they answer. A Hard move must take under 150 ms in
+the server's interpreter, and a test in `server/internal/games` checks it.
+Computer players that fill empty seats at an online table are Medium.
 
 ## Play offline
 
@@ -94,9 +103,21 @@ The same eleven games can be played with no network, against the computer or by
 passing one phone round, for any number of players the game seats (Tambola: up
 to four tickets on one phone). Quiz Rush and Word Scramble are taken in turns
 on one phone. A game's sheet on the Games tab, the "No connection" bar (at a
-table, when no game is in play) and the "Cannot reach the server" screen lead
+table, when no game is in play) and the "No connection" screen lead
 there. Nothing is sent to the server, so offline games add no XP and do not
 count on the leaderboard. Signing in the first time still needs a connection.
+
+## Sounds and motion
+
+Every move behaves like the real thing (dice tumble, discs drop, tokens hop,
+ropes stretch) and is heard. The sounds are made from recipes in
+`app/src/fx/recipes.ts`: the web makes them as it goes; for the phones
+`npm run sounds` (in `app/`) renders them into `app/assets/sounds`, and
+`npm test` fails while those are out of date. Android plays them through
+`app/modules/game-sounds` (SoundPool: over whatever music is on, at the media
+volume), iOS through `expo-audio`. `app/src/fx/cues.ts` says which change in a
+game makes which sound. The speaker button at the top of a game turns sounds off.
+A phone app built before this has no sounds until it is built again.
 
 ## One set of rules
 
@@ -116,10 +137,12 @@ they accept (`server/internal/api/friends.go`, table `friends`). The Friends tab
 is online and lets you join a friend's table. Online status is a short-lived
 Redis key per connected player (`gr:on:<user>`), refreshed every 5 seconds.
 
-From the Friends tab you can add someone by username, invite an online friend
-to play (it opens a private table and they get a popup), join a friend's
-table, or remove a friend. Invites are not stored: they reach a friend only
-while the app is open.
+From the Friends tab you can add someone by username, join a friend's table or
+remove them. Each friend has one button to get them: `Invite` when they are
+online (it opens a private table and they get a popup), `Ring` when they are
+away, at a table too, never both. A ring is a push that asks them to come and
+play; it opens no table. It goes to friends with notifications on, once in five
+minutes, and waits an hour for them.
 
 ## Email verification
 
@@ -158,9 +181,11 @@ Accounts made before email was collected have no email and cannot reset.
 ## Favourites and game invites
 
 Mark a friend as a favourite from their menu on the Friends tab. Favourites
-get a star and are listed first. A game's sheet on the Games tab lists the
-friends who are online and free: tap one to open a table on that game and
-invite them. Invites only reach friends who have the app open.
+get a star and are listed first. A game's sheet on the Games tab has `Invite a
+friend`, which opens a second sheet of the friends who are online and free: tap
+`Invite` to open a table on that game for the two. An invite that finds a
+friend's app just gone to the background is pushed to their phone or browser
+too, if they turned notifications on, and waits ten minutes for them.
 
 ## Ads
 

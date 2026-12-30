@@ -19,7 +19,7 @@ const VIBE_QS = [
   ['Movie night', 'Comedy', 'Thriller'],
   ['My phone is usually', 'On silent', 'On loud'],
   ['Ideal weekend', 'Meet lots of people', 'One or two close ones'],
-  ['I show up for friends by', 'Saying it', 'Doing things'],
+  ['I show friends I care by', 'Saying it', 'Doing things'],
   ['Late-night craving', 'Maggi', 'Ice cream'],
   ['A long drive needs', 'Loud music', 'Long conversations'],
   ["When I'm upset I want", 'Someone to listen', 'Someone to distract me'],
@@ -59,7 +59,8 @@ export const vibe: Rules = {
     askVibe(g);
   },
   act: (g, p, data, _rnd, now) => {
-    if (g.reveal || g.picked[p] || (data.pick !== 0 && data.pick !== 1)) return BAD;
+    if (g.reveal || g.picked[p]) return 'You have already picked';
+    if (data.pick !== 0 && data.pick !== 1) return BAD;
     g.secret.Picks[p] = data.pick;
     g.picked[p] = true;
     if (!g.picked.every(Boolean)) return;
@@ -116,7 +117,7 @@ const DARES = [
   'Describe yourself using only three film titles.',
   'Make up a two-line poem about the next player.',
   'Say the alphabet backwards as far as you can.',
-  'Do your best auto-driver negotiating a fare.',
+  'Act like an auto driver bargaining over a fare.',
 ];
 
 export const tod: Rules = {

@@ -118,7 +118,7 @@ func (a *App) pushSubscribe(w http.ResponseWriter, r *http.Request, c claims) {
 	if _, err := a.db.Exec(`INSERT INTO devices (token, uid, platform, p256dh, auth) VALUES ($1, $2, 'web', $3, $4)
 		ON CONFLICT (token) DO UPDATE SET uid = $2, platform = 'web', p256dh = $3, auth = $4, updated = now()`,
 		req.Endpoint, c.UID, req.Keys.P256dh, req.Keys.Auth); err != nil {
-		fail(w, 500, "Could not save")
+		fail(w, 500, "Could not save. Try again")
 		return
 	}
 	a.capDevices(c.UID)

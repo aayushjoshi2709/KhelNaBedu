@@ -575,10 +575,11 @@ func TestDeletingAnAccountClearsOpenTables(t *testing.T) {
 	other := sit(three, map[string]any{"t": "create", "name": "cy's table", "game": "tictactoe"})
 	sit(one, map[string]any{"t": "join", "room": other})
 	say(one, "second words")
-	// And an invite of amy's still waiting for someone.
-	waiting := "gr:pend:999999"
+	// And an invite and a ring of amy's still waiting for someone.
+	waiting, ringing := "gr:pend:999999", "gr:rings:999999"
 	a.rdb.HSet(ctx, waiting, fmt.Sprint(amy), `{"room":"ABCDE","name":"amy"}`)
-	t.Cleanup(func() { a.rdb.Del(context.Background(), waiting) })
+	a.rdb.HSet(ctx, ringing, fmt.Sprint(amy), `{"name":"amy"}`)
+	t.Cleanup(func() { a.rdb.Del(context.Background(), waiting, ringing) })
 
 	// Lines sent before the deletion may still be unread; none may name amy
 	// from here on. The pause keeps their times apart from this one.
@@ -621,6 +622,9 @@ func TestDeletingAnAccountClearsOpenTables(t *testing.T) {
 		if raw == "" || strings.Contains(raw, "amy") || strings.Contains(raw, "words") {
 			t.Errorf("table %s still holds: %s", id, raw)
 		}
+	}
+	if a.rdb.HExists(ctx, ringing, fmt.Sprint(amy)).Val() {
+		t.Error("amy's ring still waits for someone")
 	}
 	if a.rdb.HExists(ctx, waiting, fmt.Sprint(amy)).Val() {
 		t.Error("amy's invite is still waiting for someone")

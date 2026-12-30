@@ -109,7 +109,7 @@ export const reversi: Rules = {
     for (const c of [i, ...taken]) g.board[c] = p + 1;
     g.msg = '';
     if (reversiMoves(g.board, 2 - p).length) next(g);
-    else if (reversiMoves(g.board, p + 1).length) g.msg = 'No moves for the other side, play again';
+    else if (reversiMoves(g.board, p + 1).length) g.msg = 'No move possible, so a turn was skipped';
     else {
       refresh(g);
       finish(g, g.score[0] === g.score[1] ? [] : top(g.score));
@@ -172,6 +172,9 @@ export const memory: Rules = {
     if (!whole(i, 0, 15) || g.show[i] !== -1) return BAD;
     g.show[i] = s.Cards[i];
     s.Open.push(i);
+    // What the whole table has been shown, as [square, card], the latest last:
+    // all a computer player may remember.
+    s.Seen = [...(s.Seen ?? []).filter((x: number[]) => x[0] !== i), [i, s.Cards[i]]];
     if (s.Open.length < 2) return;
     if (s.Cards[s.Open[0]] === s.Cards[s.Open[1]]) {
       g.scores[p]++;

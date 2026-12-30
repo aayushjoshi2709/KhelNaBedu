@@ -42,7 +42,7 @@ async function androidGoogleToken(webClientId: string): Promise<string | null> {
     // Some phones cannot do it (no usable Google services or account). The
     // sign-in screen puts a message naming email, username or password under
     // that box, so this one names none of them.
-    throw new Error('Google sign-in did not work on this phone. Try another way to sign in');
+    throw new Error('Google sign-in did not work on this phone. Try another way to log in');
   }
 }
 

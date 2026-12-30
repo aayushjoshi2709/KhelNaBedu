@@ -8,7 +8,7 @@ import { Btn, IconTile, ShowToggle, ui, useAndroidBack } from '../ui';
 
 // Forgot password: ask for the username or email, email a code, then take
 // the code and a new password together.
-export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token: string, user: User) => void; onBack: () => void }) {
+export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token: string, user: User, byPassword?: boolean) => void; onBack: () => void }) {
   // The space above follows the window's height: as a share of its width it
   // pushed the form off a wide screen.
   const top = Math.min(96, useWindowDimensions().height * 0.09);
@@ -39,7 +39,7 @@ export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token
     setError('');
     try {
       const res = await api<{ token: string; user: User }>('/api/password/reset', { login: login.trim(), code, password });
-      onAuth(res.token, res.user);
+      onAuth(res.token, res.user, true);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -57,7 +57,7 @@ export function Reset({ start, onAuth, onBack }: { start: string; onAuth: (token
             <Text style={[ui.h1, { textAlign: 'center' }]}>{sent ? 'Set a new password' : 'Forgot your password?'}</Text>
             <Text style={[ui.dim, { textAlign: 'center' }]}>
               {sent
-                ? 'If that account has an email, we sent it a 6-digit code. Type it here with your new password.'
+                ? 'If that account has an email, we sent a 6-digit code there. Type the code and a new password.'
                 : 'Type your username or email. We will email you a code.'}
             </Text>
           </View>

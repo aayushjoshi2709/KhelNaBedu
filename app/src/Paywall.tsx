@@ -38,7 +38,7 @@ export function Paywall({ visible, token, onClose, onBought }: Props) {
       <IconTile fill icon="advertisements-off" tint={ART[2]} size={56} />
       <Text style={ui.h1}>Play without ads, forever</Text>
       <View style={{ gap: 12 }}>
-        {['No banners in the lobby or at tables', 'No full-screen ads between games', 'One payment, yours on every device'].map((line) => (
+        {['No banner ads on any screen', 'No full-screen ads between games', 'One payment, yours on every device'].map((line) => (
           <View key={line} style={s.perk}>
             <View style={s.tick}>
               <Icon name="check" size={14} color={C.good} />

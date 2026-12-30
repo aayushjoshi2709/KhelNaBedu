@@ -245,3 +245,175 @@ test('a table saved before the rules moved here still plays', () => {
   const waiting = revive({ id: 'quiz', secret: { End: '2026-12-29T15:00:00.123456789+05:30' } });
   assert.equal(waiting.secret.End, Date.parse('2026-12-29T09:30:00.123Z'));
 });
+
+// ---- the computer's levels (src/rules/bots.ts) ----
+
+// The same moves every run, so a comparison of levels cannot fail by bad luck.
+const seeded = (seed) => (n) => {
+  seed = (seed * 48271) % 2147483647;
+  return seed % n;
+};
+
+// A game between two computer players, `levels[p]` in seat p: the winning level,
+// or 'draw'. 'any' plays whatever is allowed, with no thought at all.
+function match(id, levels, rnd) {
+  let now = NOW;
+  let g = newGame(id, 2, false, rnd, now);
+  for (let i = 0; i < 5000 && !g.over; i++) {
+    now += 1000;
+    // where both play at once, neither always goes first
+    for (const p of g.turn < 0 ? [i % 2, 1 - (i % 2)] : [g.turn]) {
+      if (levels[p] === 'any') {
+        const empty = g.board.flatMap((v, at) => (v ? [] : [at]));
+        g = move(g, p, { i: empty[rnd(empty.length)] }, rnd, now) ?? g;
+      } else g = computerTurn(g, [p], rnd, now, levels[p]) ?? g;
+    }
+    g = tick(g, rnd, now) ?? g;
+  }
+  assert.ok(g.over, `${id} did not end`);
+  return g.winners.length === 1 ? levels[g.winners[0]] : 'draw';
+}
+
+// How many of `games` each of two levels wins, taking turns to start.
+function versus(id, a, b, games, seed = 1) {
+  const rnd = seeded(seed);
+  const won = { [a]: 0, [b]: 0, draw: 0 };
+  for (let i = 0; i < games; i++) won[match(id, i % 2 ? [b, a] : [a, b], rnd)]++;
+  return won;
+}
+
+test('every game has levels but those of pure luck and those never played against the computer', () => {
+  const without = CATALOG.filter((g) => !rules.hasLevels(g.id)).map((g) => g.id);
+  assert.deepEqual(without, ['vibe', 'talk', 'tod', 'snakes', 'rps']);
+  assert.equal(rules.hasLevels('toString'), false);
+});
+
+test('the level left out, or unknown, is medium', () => {
+  const g = start('connect4', 2);
+  const medium = rules.botMoves(g, 0, seeded(5), 'medium');
+  assert.deepEqual(rules.botMoves(g, 0, seeded(5)), medium);
+  assert.deepEqual(rules.botMoves(g, 0, seeded(5), 'impossible'), medium);
+});
+
+test('tic-tac-toe: the hard computer never loses, and takes what a careless player leaves', () => {
+  const won = versus('tictactoe', 'hard', 'any', 300);
+  assert.equal(won.any, 0);
+  assert.ok(won.hard > 200, `hard won only ${won.hard} of 300`);
+  assert.equal(versus('tictactoe', 'hard', 'hard', 20).draw, 20);
+});
+
+test('tic-tac-toe: medium takes a win, else stops one', () => {
+  const on = (board) => ({ ...start('tictactoe', 2), board, turn: 1 });
+  for (let seed = 1; seed <= 40; seed++) {
+    // O can finish the bottom row, and X threatens the top one
+    assert.equal(rules.botMoves(on([1, 1, 0, 1, 0, 0, 2, 2, 0]), 1, seeded(seed), 'medium')[0].i, 8);
+    assert.equal(rules.botMoves(on([1, 1, 0, 0, 2, 0, 0, 0, 0]), 1, seeded(seed), 'medium')[0].i, 2);
+  }
+});
+
+test('connect four: with every move lost, hard still stops the four that is open', () => {
+  // X has three along each of the two bottom rows, both open in the first column
+  const g = { ...start('connect4', 2), turn: 1 };
+  for (const i of [29, 30, 31, 36, 37, 38]) g.board[i] = 1;
+  for (const i of [32, 39]) g.board[i] = 2;
+  for (let seed = 1; seed <= 8; seed++) assert.equal(rules.botMoves(g, 1, seeded(seed), 'hard')[0].c, 0);
+});
+
+test('connect four: hard does not go back to a move it has seen lose', () => {
+  // rows top to bottom; X to move, and the third column loses by force, which a
+  // look cut short must not forget
+  const g = start('connect4', 2);
+  g.board = [
+    '...X...',
+    '...O...',
+    '..XXO..',
+    '..OOX..',
+    '.OOOX..',
+    '.XOXXXO',
+  ].join('').split('').map((c) => (c === 'X' ? 1 : c === 'O' ? 2 : 0));
+  g.turn = 0;
+  for (let seed = 1; seed <= 12; seed++) assert.notEqual(rules.botMoves(g, 0, seeded(seed), 'hard')[0].c, 2);
+});
+
+test('connect four: medium does not hand the other side a win', () => {
+  // X has three along the second row up: a disc in the fourth column would let
+  // X put the fourth on top of it
+  const g = { ...start('connect4', 2), turn: 1 };
+  for (const i of [28, 29, 30]) g.board[i] = 1;
+  for (const i of [35, 36]) g.board[i] = 2;
+  g.board[37] = 1;
+  for (let seed = 1; seed <= 40; seed++) {
+    assert.notEqual(rules.botMoves(g, 1, seeded(seed), 'medium')[0].c, 3);
+  }
+});
+
+test('the board games: a harder computer beats an easier one far more often than not', () => {
+  for (const [id, a, b, games, atLeast] of [
+    ['connect4', 'hard', 'easy', 20, 18],
+    ['connect4', 'hard', 'medium', 20, 15],
+    ['connect4', 'medium', 'easy', 40, 32],
+    ['reversi', 'hard', 'easy', 10, 9],
+    ['reversi', 'hard', 'medium', 10, 8],
+    ['dots', 'hard', 'easy', 20, 18],
+    ['dots', 'hard', 'medium', 20, 15],
+    ['dots', 'medium', 'easy', 40, 32],
+    ['memory', 'hard', 'easy', 40, 34],
+    ['memory', 'hard', 'medium', 40, 28],
+    ['memory', 'medium', 'easy', 40, 28],
+  ]) {
+    const won = versus(id, a, b, games);
+    assert.ok(won[a] >= atLeast, `${id}: ${a} won ${won[a]} of ${games} against ${b}, who won ${won[b]}`);
+  }
+});
+
+test('the games of chance and speed: a harder computer comes out ahead', () => {
+  // Ludo and Tambola are mostly luck, so the levels are closer there.
+  for (const [id, a, b, games, atLeast] of [
+    ['ludo', 'hard', 'easy', 200, 110],
+    ['tambola', 'hard', 'easy', 200, 100],
+    ['quiz', 'hard', 'easy', 20, 17],
+    ['scramble', 'hard', 'easy', 20, 17],
+  ]) {
+    const won = versus(id, a, b, games);
+    assert.ok(won[a] >= atLeast && won[a] > won[b], `${id}: ${a} won ${won[a]} of ${games} against ${b}, who won ${won[b]}`);
+  }
+});
+
+test('memory: the computer knows only what has been shown', () => {
+  const rnd = seeded(3);
+  let g = start('memory', 2);
+  let now = NOW;
+  for (let i = 0; i < 12; i++) {
+    g = computerTurn(g, [g.turn], rnd, now, 'medium') ?? g;
+    g = tick(g, rnd, (now += 2000)) ?? g;
+  }
+  // swap round the cards nobody has seen
+  const seen = new Set(g.secret.Seen.map(([at]) => at));
+  const unseen = g.show.flatMap((card, at) => (card === -1 && !seen.has(at) ? [at] : []));
+  assert.ok(unseen.length > 1 && !g.over);
+  const other = structuredClone(g);
+  unseen.forEach((at, i) => (other.secret.Cards[at] = g.secret.Cards[unseen[(i + 1) % unseen.length]]));
+  assert.notDeepEqual(other.secret.Cards, g.secret.Cards);
+  for (const level of ['easy', 'medium', 'hard']) {
+    assert.deepEqual(rules.botMoves(other, g.turn, seeded(9), level), rules.botMoves(g, g.turn, seeded(9), level));
+  }
+});
+
+test('every level finishes every game it plays, for as few and as many as can', () => {
+  for (const { id, min, max } of CATALOG.filter((g) => rules.hasLevels(g.id))) {
+    for (const n of new Set([min, max])) {
+      for (const level of ['easy', 'hard']) {
+        const rnd = seeded(7);
+        let now = NOW;
+        let g = newGame(id, n, false, rnd, now);
+        const seats = [...Array(n).keys()];
+        for (let i = 0; i < 20_000 && !g.over; i++) {
+          now += 1000;
+          g = computerTurn(g, seats, rnd, now, level) ?? g;
+          g = tick(g, rnd, now) ?? g;
+        }
+        assert.ok(g.over, `${id} for ${n} at ${level} did not end`);
+      }
+    }
+  }
+});

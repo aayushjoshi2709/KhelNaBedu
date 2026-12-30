@@ -25,7 +25,7 @@ type engine struct {
 	act     func(id, state string, player int, data string, now int64) (string, error)
 	tick    func(id, state string, now int64) (string, error)
 	wake    func(id, state string) (int64, error)
-	bot     func(id, state string, player int) (string, error)
+	bot     func(id, state string, player int, level string) (string, error)
 }
 
 func newEngine() *engine {

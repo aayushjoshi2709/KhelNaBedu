@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
-import { Connect4, Dots, Memory, Reversi, TicTacToe } from './boards';
+import { Connect4, Memory, Reversi, TicTacToe } from './boards';
+import { Dots } from './dots';
 import { Ludo, Snakes } from './dice';
 import { Quiz, RPS, Scramble, Tambola } from './live';
 import { Talk, ToD, Vibe } from './social';

@@ -1,5 +1,5 @@
-import { createContext, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, ActivityIndicator, BackHandler, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, useSyncExternalStore } from 'react';
+import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Vibration, View, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import { Text } from './text';
 import { Icon, type IconName } from './icons';
 import { ART, C, FRAMES, MAX_W } from './theme';
@@ -202,6 +202,17 @@ export function holdPopups() {
   };
 }
 
+export const popupUp = () => popups > 0;
+
+const watchPopups = (look: () => void) => {
+  popupWatchers.add(look);
+  return () => {
+    popupWatchers.delete(look);
+  };
+};
+// True while any pop-up is up, for what should wait until it is out of the way.
+export const useCovered = () => useSyncExternalStore(watchPopups, popupUp, popupUp);
+
 // True from the moment a waiting pop-up may show until it is closed. After
 // another one closes it allows a moment for that one to finish going away.
 function useTurn(waiting: boolean) {
@@ -234,6 +245,9 @@ function useTurn(waiting: boolean) {
 // under it.
 export const SheetKeepEnd = createContext<(on: boolean) => void>(() => {});
 
+// True inside the pop-up of a sheet, for a second sheet opened from it (`over`).
+const Stacked = createContext(false);
+
 export function Sheet({
   visible: wanted,
   onClose,
@@ -241,6 +255,8 @@ export function Sheet({
   tall,
   footer,
   waitsTurn,
+  restKey,
+  over,
 }: {
   visible: boolean;
   onClose: () => void;
@@ -248,14 +264,58 @@ export function Sheet({
   tall?: boolean;
   footer?: ReactNode; // buttons that stay in view under the scrolling part
   waitsTurn?: boolean; // opens by itself: show only when no other pop-up is in front
+  // For one that opens by itself, saying what it asks: as it appears, and when
+  // that changes, it takes no press for a moment, so that a tap meant for what
+  // was there does nothing.
+  restKey?: string;
+  over?: ReactNode; // sheets opened from this one, which lie on top of it
 }) {
   const { mid, height } = useLayout();
   const short = height < 500; // a phone held sideways: a dialog takes all it can
   const turn = useTurn(!!waitsTurn && wanted);
   const visible = waitsTurn ? turn : wanted;
   useEffect(() => {
-    if (visible && !waitsTurn) return holdPopups();
-  }, [visible, waitsTurn]);
+    if (visible) return holdPopups();
+  }, [visible]);
+  const [armed, setArmed] = useState<string>();
+  useEffect(() => {
+    if (!visible || restKey === undefined) return setArmed(undefined);
+    const t = setTimeout(() => setArmed(restKey), 800);
+    return () => clearTimeout(t);
+  }, [visible, restKey]);
+  const resting = restKey !== undefined && armed !== restKey;
+  const close = () => {
+    if (!resting) onClose();
+  };
+  // What rests lets a press through to the backdrop, so one that began while
+  // it rested must not count there either, however long it is held.
+  const early = useRef(false);
+  const outside = {
+    onPressIn: () => {
+      early.current = resting;
+    },
+    onPress: () => {
+      if (!early.current) close();
+      early.current = false;
+    },
+  };
+  // Nothing is set once rested: 'auto' would keep a closing pop-up pressable on
+  // the web, where its holder is what stops taking presses.
+  const rests = resting && ({ pointerEvents: 'none' } as const);
+  // On iOS a second sheet is a layer in the first one's pop-up, not a pop-up of
+  // its own: two of those closing in the same instant, as they do when something
+  // is picked from the second, leave an unseen one behind that takes every tap.
+  const layer = useContext(Stacked) && Platform.OS === 'ios';
+  const rise = useRef(new Animated.Value(0)).current;
+  const [up, setUp] = useState(false); // the layer is drawn, also while it leaves
+  const calm = useReducedMotion();
+  if (layer && visible && !up) setUp(true);
+  useEffect(() => {
+    if (!up) return;
+    const move = Animated.timing(rise, { toValue: visible ? 1 : 0, duration: calm ? 0 : 250, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    move.start(({ finished }) => finished && !visible && setUp(false));
+    return () => move.stop();
+  }, [up, visible]);
   // A pop-up taller than the screen scrolls, so nothing in it is ever out of
   // reach on a small phone. Tall pop-ups lay out their own lists and are left
   // alone.
@@ -300,32 +360,39 @@ export function Sheet({
       <SheetKeepEnd.Provider value={keepEnd}>{children}</SheetKeepEnd.Provider>
     </ScrollView>
   );
-  if (mid) {
-    return (
-      <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
-        <KeyboardAvoidingView style={[s.dialogWrap, short && { padding: 8 }]} behavior="padding">
-          <Pressable style={[StyleSheet.absoluteFill, s.backdrop]} onPress={onClose} accessibilityLabel="Close" />
-          <View style={[s.dialog, tall && { height: '70%' }, short && { maxHeight: '100%' }]}>
-            <Pressable onPress={onClose} hitSlop={8} style={s.dialogClose} accessibilityRole="button" accessibilityLabel="Close">
-              <Icon name="close" size={20} color={C.dim} />
-            </Pressable>
-            {body}
-            {footer}
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
-    );
+  const panel = mid ? (
+    <KeyboardAvoidingView style={[s.dialogWrap, short && { padding: 8 }]} behavior="padding">
+      <Pressable style={[StyleSheet.absoluteFill, s.backdrop]} {...outside} accessibilityLabel="Close" />
+      <View style={[s.dialog, tall && { height: '70%' }, short && { maxHeight: '100%' }, rests]}>
+        <Pressable onPress={close} hitSlop={8} style={s.dialogClose} accessibilityRole="button" accessibilityLabel="Close">
+          <Icon name="close" size={20} color={C.dim} />
+        </Pressable>
+        {body}
+        {footer}
+      </View>
+    </KeyboardAvoidingView>
+  ) : (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <Pressable style={s.backdrop} {...outside} accessibilityLabel="Close" />
+      <Animated.View
+        style={[s.sheet, tall && { height: '62%' }, rests, layer && { transform: [{ translateY: rise.interpolate({ inputRange: [0, 1], outputRange: [height, 0] }) }] }]}>
+        <View style={s.grab} />
+        {body}
+        {footer}
+      </Animated.View>
+    </KeyboardAvoidingView>
+  );
+  if (layer) {
+    return up ? (
+      <Animated.View accessibilityViewIsModal pointerEvents={visible ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { opacity: rise }]}>
+        {panel}
+      </Animated.View>
+    ) : null;
   }
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose} statusBarTranslucent>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-        <Pressable style={s.backdrop} onPress={onClose} accessibilityLabel="Close" />
-        <View style={[s.sheet, tall && { height: '62%' }]}>
-          <View style={s.grab} />
-          {body}
-          {footer}
-        </View>
-      </KeyboardAvoidingView>
+    <Modal visible={visible} transparent animationType={mid ? 'fade' : 'slide'} onRequestClose={close} statusBarTranslucent>
+      {panel}
+      {!!over && <Stacked.Provider value={true}>{over}</Stacked.Provider>}
     </Modal>
   );
 }
@@ -429,6 +496,7 @@ export const ui = StyleSheet.create({
   codeInput: {
     backgroundColor: C.card, borderWidth: 1, borderColor: C.line, borderRadius: 12, color: C.text, height: 64,
     fontSize: 32, fontWeight: '800', textAlign: 'center', letterSpacing: 8,
+    paddingVertical: 0, // Android pads a field, which cuts letters this tall
   },
   // Spacing scale: 2, 4, 6, 8, 12, 16, 20, 24, 32. Cards pad 16, rows gap 12.
   // Type scale: 12 caption, 14 small, 16 body, 18 title, 24 heading, 34 display,

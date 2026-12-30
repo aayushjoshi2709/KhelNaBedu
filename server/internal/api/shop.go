@@ -19,11 +19,11 @@ type shopItem struct {
 
 // The app draws each frame by id (see FRAMES in app/src/theme.ts).
 var shopItems = []shopItem{
-	{ID: "violet", Name: "Violet ring", Kind: "frame", Price: 50},
-	{ID: "sky", Name: "Sky ring", Kind: "frame", Price: 100},
-	{ID: "mint", Name: "Mint ring", Kind: "frame", Price: 150},
-	{ID: "berry", Name: "Berry ring", Kind: "frame", Price: 250},
-	{ID: "gold", Name: "Gold ring", Kind: "frame", Price: 500},
+	{ID: "violet", Name: "Violet", Kind: "frame", Price: 50},
+	{ID: "sky", Name: "Sky", Kind: "frame", Price: 100},
+	{ID: "mint", Name: "Mint", Kind: "frame", Price: 150},
+	{ID: "berry", Name: "Berry", Kind: "frame", Price: 250},
+	{ID: "gold", Name: "Gold", Kind: "frame", Price: 500},
 	{ID: "double", Name: "Double gold", Kind: "frame", Price: 1000},
 }
 
@@ -109,13 +109,13 @@ func (a *App) shopBuy(w http.ResponseWriter, r *http.Request, c claims) {
 	}
 	tx, err := a.db.Begin()
 	if err != nil {
-		fail(w, 500, "Could not buy that")
+		fail(w, 500, "Could not buy that. Try again")
 		return
 	}
 	defer tx.Rollback()
 	res, err := tx.Exec(`INSERT INTO owned (uid, item) VALUES ($1, $2) ON CONFLICT DO NOTHING`, c.UID, it.ID)
 	if err != nil {
-		fail(w, 500, "Could not buy that")
+		fail(w, 500, "Could not buy that. Try again")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -124,7 +124,7 @@ func (a *App) shopBuy(w http.ResponseWriter, r *http.Request, c claims) {
 	}
 	res, err = tx.Exec(`UPDATE users SET coins = coins - $2, frame = $3 WHERE id = $1 AND coins >= $2`, c.UID, it.Price, it.ID)
 	if err != nil {
-		fail(w, 500, "Could not buy that")
+		fail(w, 500, "Could not buy that. Try again")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -132,7 +132,7 @@ func (a *App) shopBuy(w http.ResponseWriter, r *http.Request, c claims) {
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		fail(w, 500, "Could not buy that")
+		fail(w, 500, "Could not buy that. Try again")
 		return
 	}
 	a.shop(w, r, c)
@@ -149,7 +149,7 @@ func (a *App) shopFreeze(w http.ResponseWriter, r *http.Request, c claims) {
 	res, err := a.db.Exec(`UPDATE users SET coins = coins - $2, freezes = freezes + 1
 		WHERE id = $1 AND coins >= $2 AND freezes < $3`, c.UID, freezePrice, freezeMax)
 	if err != nil {
-		fail(w, 500, "Could not buy that")
+		fail(w, 500, "Could not buy that. Try again")
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -179,7 +179,7 @@ func (a *App) shopWear(w http.ResponseWriter, r *http.Request, c claims) {
 		}
 	}
 	if _, err := a.db.Exec(`UPDATE users SET frame = $2 WHERE id = $1`, c.UID, in.ID); err != nil {
-		fail(w, 500, "Could not change that")
+		fail(w, 500, "Frame not changed. Try again")
 		return
 	}
 	a.shop(w, r, c)

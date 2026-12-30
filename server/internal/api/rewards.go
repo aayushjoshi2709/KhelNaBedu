@@ -129,7 +129,7 @@ func (a *App) recordResult(players, winners []int64, practice bool) {
 		for _, o := range players {
 			if o > 0 && o != id {
 				a.db.Exec(`INSERT INTO recent (a, b) VALUES ($1, $2)
-					ON CONFLICT (a, b) DO UPDATE SET at = now()`, id, o)
+					ON CONFLICT (a, b) DO UPDATE SET at = now(), games = recent.games + 1`, id, o)
 			}
 		}
 		// person: another person played in this game, whether or not a

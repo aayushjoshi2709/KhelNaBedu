@@ -106,7 +106,7 @@ func TestInviteWaitsForAFriendWhoIsAway(t *testing.T) {
 	}
 
 	// Nothing is kept for an invite that was refused.
-	if m := invite(cy); m["msg"] != "They are offline and can't be notified right now" {
+	if m := invite(cy); m["msg"] != "They are offline. Try again later" {
 		t.Fatalf("inviting someone with no phone: %v", m)
 	}
 	sent(t, got, false)
@@ -478,7 +478,7 @@ func TestAnInviteReachesAnAppInTheBackground(t *testing.T) {
 	if online, reach, _ := shown(cy); online || reach {
 		t.Errorf("hidden cy in the background: online %v, reachable %v", online, reach)
 	}
-	if m := invite(cy); m["msg"] != "They are offline and can't be notified right now" {
+	if m := invite(cy); m["msg"] != "They are offline. Try again later" {
 		t.Errorf("inviting hidden cy in the background: %v", m)
 	}
 }
@@ -542,7 +542,7 @@ func TestJoiningAGoneTableKeepsYourSeat(t *testing.T) {
 	mine := until(t, guest, "a table", typed("joined"))["room"].(string)
 	guest.WriteJSON(map[string]any{"t": "join", "room": "ZZZZZ"})
 	m := until(t, guest, "a refusal", func(m map[string]any) bool { return m["t"] == "left" || m["t"] == "error" })
-	if m["msg"] != "That table no longer exists" {
+	if m["msg"] != "Table not found. It may have closed" {
 		t.Fatalf("joining a table that is gone: %v", m)
 	}
 	if !strings.Contains(a.rdb.Get(ctx, "gr:room:"+mine).Val(), fmt.Sprintf(`"id":%d,`, bo)) {
@@ -558,4 +558,48 @@ func TestJoiningAGoneTableKeepsYourSeat(t *testing.T) {
 	if m := until(t, guest, "why", typed("error")); m["msg"] != "That table is private" {
 		t.Fatalf("joining a private table: %v", m)
 	}
+}
+
+// A friend playing the computer is online and can be asked to play: their table
+// takes nobody else, so nobody is sent to it.
+func TestAGameAgainstTheComputerIsNotATableToJoin(t *testing.T) {
+	a := deletionApp(t)
+	t.Cleanup(a.hub.Drain)
+	amy := a.testAccount(t, "amy", "secret1")
+	bo := a.testAccount(t, "bo", "secret1")
+	if _, err := a.db.Exec(`INSERT INTO friends (a, b, accepted) VALUES ($1, $2, TRUE)`, amy, bo); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(a.Handler())
+	defer srv.Close()
+	guest := dialAs(t, a, srv, bo)
+	seen := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			_, out := a.as(t, amy, "GET", "/api/friends", nil)
+			f := out["friends"].([]any)[0].(map[string]any)
+			got := fmt.Sprintf("%v %q", f["online"], f["room"])
+			if got == want {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("bo is seen as %s, not %s", got, want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	guest.WriteJSON(map[string]any{"t": "solo", "game": "tictactoe"})
+	until(t, guest, "a table", typed("joined"))
+	seen(`true ""`)
+	// With the app put away they are at no table, and so not online; back in
+	// front they are, and still at none.
+	guest.WriteJSON(map[string]any{"t": "background"})
+	seen(`false ""`)
+	guest.WriteJSON(map[string]any{"t": "foreground"})
+	seen(`true ""`)
+	// A table of their own is one that can be joined, as before.
+	guest.WriteJSON(map[string]any{"t": "create", "name": "Test", "game": "tictactoe"})
+	table := until(t, guest, "their own table", typed("joined"))["room"].(string)
+	seen(fmt.Sprintf("true %q", table))
 }

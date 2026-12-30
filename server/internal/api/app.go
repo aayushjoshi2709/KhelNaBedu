@@ -204,17 +204,26 @@ func fail(w http.ResponseWriter, code int, msg string) {
 
 // ---- tokens ----
 
+// accountIsGone is what /api/me says of a login still in date for an account
+// that is not there: the app then forgets the name too (GONE in api.ts).
+const accountIsGone = "This account has been deleted"
+
 func (a *App) me(w http.ResponseWriter, r *http.Request) {
 	c, ok := a.auth(r)
 	if !ok {
-		fail(w, 401, "Please log in again")
+		why := "Please log in again"
+		// Only a token that is ours and in date gets this far with a name in it.
+		if c.UID != 0 && c.Exp >= time.Now().Unix() {
+			why = accountIsGone
+		}
+		fail(w, 401, why)
 		return
 	}
 	// The app forgets its login on 401: a fault on our side must not read as one.
 	u, err := a.user(c.UID)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		fail(w, 401, "Please log in again")
+		fail(w, 401, accountIsGone)
 		return
 	case err != nil:
 		log.Printf("me %d: %v", c.UID, err)
@@ -258,7 +267,7 @@ func (a *App) purchase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if os.Getenv("DEV_PURCHASES") != "1" {
-		fail(w, 501, "Purchases are not set up on this server yet")
+		fail(w, 501, "You can't buy this yet. Try again later")
 		return
 	}
 	if _, err := a.db.Exec(`UPDATE users SET ad_free = TRUE WHERE id = $1`, c.UID); err != nil {

@@ -2,6 +2,7 @@ package realtime
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,12 @@ func TestDroppedPlayerKeepsSeatDuringGrace(t *testing.T) {
 	}
 }
 
+// holding says whether a member's seat is being kept for an invite.
+func holding(r *RoomState, id int64) bool {
+	m := r.member(id)
+	return m != nil && m.HeldUntil != 0
+}
+
 // Someone who invited a friend who was away keeps their seat longer.
 func TestSeatIsKeptForAnInvite(t *testing.T) {
 	alive := func(string) bool { return true }
@@ -102,7 +109,7 @@ func TestSeatIsKeptForAnInvite(t *testing.T) {
 	asked := func(auto bool) *RoomState {
 		r := &RoomState{ID: "HOLD1", GameID: "tictactoe", Auto: auto}
 		r.join(1, "asha", "instA", "c1")
-		r.Holder, r.HeldUntil = 1, start.Add(InviteTTL).UnixMilli()
+		r.member(1).HeldUntil = start.Add(InviteTTL).UnixMilli()
 		return r
 	}
 	r := asked(false)
@@ -115,8 +122,8 @@ func TestSeatIsKeptForAnInvite(t *testing.T) {
 		t.Errorf("table lasts %s while held, %s after", r.ttl(start), r.ttl(start.Add(InviteTTL+time.Second)))
 	}
 	r.sweep(alive, start.Add(inviteGrace+time.Second))
-	if r.member(1) != nil || r.Holder != 0 {
-		t.Fatalf("the seat was kept past its time: holder %d, %d members", r.Holder, len(r.Members))
+	if r.member(1) != nil || r.held(start) {
+		t.Fatalf("the seat was kept past its time: %d members", len(r.Members))
 	}
 
 	// Not at an online table, where strangers would be left waiting.
@@ -151,12 +158,12 @@ func TestSeatIsKeptForAnInvite(t *testing.T) {
 	do(r, 1)
 	r.join(2, "ravi", "instB", "c2")
 	do(r, 2)
-	if r.Holder != 1 {
+	if !holding(r, 1) {
 		t.Fatal("let go without a sign of the asker")
 	}
 	do(r, 1)
-	if r.Holder != 0 || !r.changed {
-		t.Errorf("still holding once the asker was seen there: holder %d, saved %v", r.Holder, r.changed)
+	if holding(r, 1) || !r.changed {
+		t.Errorf("still holding once the asker was seen there: saved %v", r.changed)
 	}
 
 	// Arriving while they are away does not end it, but their coming back to
@@ -164,11 +171,11 @@ func TestSeatIsKeptForAnInvite(t *testing.T) {
 	r = asked(false)
 	r.drop(1, "c1")
 	r.join(2, "ravi", "instB", "c2")
-	if r.Holder != 1 {
+	if !holding(r, 1) {
 		t.Error("let go of the seat before its owner was back")
 	}
 	r.join(1, "asha", "instA", "c4")
-	if r.Holder != 0 {
+	if holding(r, 1) {
 		t.Error("still holding once both were there")
 	}
 }
@@ -189,15 +196,15 @@ func TestSeatIsKeptWhateverTheCompanyDoes(t *testing.T) {
 		if err := r.handle(1, "asha", inMsg{T: "here"}); err != nil {
 			t.Fatal(err)
 		}
-		if r.Holder != 1 {
+		if !holding(r, 1) {
 			t.Fatal("company they already had ended the wait")
 		}
 		return r
 	}
 	kept := func(r *RoomState, what string) {
 		t.Helper()
-		if r.member(1) == nil || r.Holder != 1 {
-			t.Fatalf("%s: the seat was not kept (holder %d, %d members)", what, r.Holder, len(r.Members))
+		if !holding(r, 1) {
+			t.Fatalf("%s: the seat was not kept (%d members)", what, len(r.Members))
 		}
 	}
 
@@ -220,7 +227,7 @@ func TestSeatIsKeptWhateverTheCompanyDoes(t *testing.T) {
 		t.Fatalf("the two there cannot start: host %d, saved %v", r.Host, r.changed)
 	}
 	r.sweep(alive, now.Add(inviteGrace+time.Second))
-	if r.member(1) != nil || r.Holder != 0 {
+	if r.member(1) != nil || r.held(now) {
 		t.Fatal("the seat was kept past its time")
 	}
 
@@ -262,15 +269,36 @@ func TestSeatIsKeptWhateverTheCompanyDoes(t *testing.T) {
 	if err := r.handle(1, "asha", inMsg{T: "here"}); err != nil {
 		t.Fatal(err)
 	}
-	if r.Holder != 0 {
+	if holding(r, 1) {
 		t.Error("still holding once the friend was there")
+	}
+}
+
+// Two at one table who each asked a friend who was away both keep their seats.
+func TestEachAskerKeepsTheirSeat(t *testing.T) {
+	alive := func(string) bool { return true }
+	now := time.Now()
+	r := &RoomState{ID: "HOLD3", GameID: "tictactoe"}
+	r.join(1, "asha", "instA", "c1")
+	r.join(2, "ravi", "instB", "c2")
+	r.holdFor(1, now)
+	r.holdFor(2, now.Add(40*time.Second))
+	r.drop(1, "c1")
+	r.sweep(alive, now.Add(2*awayGrace))
+	if r.member(1) == nil {
+		t.Fatal("the second to ask cost the first their seat")
+	}
+	r.drop(2, "c2")
+	r.sweep(alive, now.Add(3*awayGrace))
+	if r.member(2) == nil {
+		t.Fatal("the second asker's seat was not kept")
 	}
 }
 
 // A running game waits for the one holding the table no longer than for anyone.
 func TestHeldSeatDoesNotStallAGame(t *testing.T) {
 	r := twoPlayerRoom(t)
-	r.Holder, r.HeldUntil = 2, time.Now().Add(InviteTTL).UnixMilli()
+	r.member(2).HeldUntil = time.Now().Add(InviteTTL).UnixMilli()
 	r.drop(2, "c2")
 	r.sweep(func(string) bool { return true }, time.Now().Add(2*awayGrace))
 	if r.member(2) != nil || r.playing() {
@@ -376,6 +404,14 @@ func contains(s, sub string) bool {
 	return false
 }
 
+// Only those who are there and looking count as met (see asks.go).
+func TestPresentIsWhoIsReallyAtTheTable(t *testing.T) {
+	r := &RoomState{Members: []*Member{{ID: 1}, {ID: 2}, {ID: 3, Away: 1}, {ID: 4, Bg: true}, {ID: -5, Bot: true}}}
+	if got := r.present(1); !slices.Equal(got, []int64{2}) {
+		t.Fatalf("present beside 1: %v", got)
+	}
+}
+
 func TestRoomFull(t *testing.T) {
 	r := &RoomState{ID: "TEST3", GameID: "quiz"}
 	for i := int64(1); i <= maxMembers; i++ {
@@ -467,7 +503,7 @@ func TestNextStartsEarly(t *testing.T) {
 	for !r.game.Done() { // play it out with bot moves
 		moved := false
 		for _, id := range r.Players {
-			for _, mv := range games.BotMoves(r.game, r.seat(id)) {
+			for _, mv := range games.BotMoves(r.game, r.seat(id), "medium") {
 				if r.game.Act(r.seat(id), json.RawMessage(mv)) == nil {
 					moved = true
 					break
@@ -522,7 +558,7 @@ func TestBotLastMoveStartsCountdown(t *testing.T) {
 			}
 			// The person plays badly on purpose: the last move on offer.
 			me, moved := r.seat(1), false
-			moves := games.BotMoves(r.game, me)
+			moves := games.BotMoves(r.game, me, "medium")
 			for i := len(moves) - 1; i >= 0 && !moved; i-- {
 				moved = r.handle(1, "asha", inMsg{T: "act", Data: json.RawMessage(moves[i])}) == nil
 			}

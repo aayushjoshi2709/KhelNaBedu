@@ -158,6 +158,25 @@ func Migrate(db *sql.DB) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS pair_days_b ON pair_days (b)`); err != nil {
 		return err
 	}
+	// recent.games: the games the two have finished together. Unlike pair_days
+	// it is never purged, so it only goes up. A pair from before it was counted
+	// starts from what pair_days still holds, or else from 1: only a finished
+	// game makes a row.
+	var counted bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name = 'recent' AND column_name = 'games')`).Scan(&counted); err != nil {
+		return err
+	}
+	if !counted {
+		if _, err := tx.Exec(`ALTER TABLE recent ADD COLUMN games INT NOT NULL DEFAULT 1`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE recent r SET games = p.n
+			FROM (SELECT a, b, sum(games)::int AS n FROM pair_days GROUP BY a, b) p
+			WHERE (r.a = p.a AND r.b = p.b) OR (r.a = p.b AND r.b = p.a)`); err != nil {
+			return err
+		}
+	}
 	// declines: a turned down a request from b, so b's later ones stay hidden.
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS declines (
 		a BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

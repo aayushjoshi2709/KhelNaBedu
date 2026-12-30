@@ -90,7 +90,7 @@ func (a *App) deleteAccount(w http.ResponseWriter, r *http.Request, c claims) {
 	case in.AppleToken != "":
 		client, ok := a.appleOwner(c.UID, in.AppleToken)
 		if !ok {
-			fail(w, 403, "That is not the Apple ID this account uses")
+			fail(w, 403, "That is not the Apple Account you used here")
 			return
 		}
 		appleClient = client

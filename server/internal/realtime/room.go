@@ -53,6 +53,12 @@ type Member struct {
 	// next game does not start behind it. It lapses by itself in case the app
 	// never says the ad closed.
 	AdUntil int64 `json:"adUntil,omitempty"`
+	// They asked a friend who was not there to see it: until HeldUntil (unix
+	// ms) their seat, and so the table, outlasts their dropping.
+	// AskedWithCompany: others were there when they asked, so being seen with
+	// company says nothing about the friend, and does not end the wait.
+	HeldUntil        int64 `json:"heldUntil,omitempty"`
+	AskedWithCompany bool  `json:"askedWithCompany,omitempty"`
 }
 
 // RoomState is one table. It is stored whole in Redis and holds no pointers
@@ -81,19 +87,12 @@ type RoomState struct {
 	// Online (matchmade) tables: no host controls, the game starts by itself.
 	Auto    bool    `json:"auto,omitempty"`
 	Solo    bool    `json:"solo,omitempty"`    // one person against computer players
+	Level   string  `json:"level,omitempty"`   // how well they play (games.Level); kept from game to game
 	StartAt int64   `json:"startAt,omitempty"` // unix ms of the pending start, 0 if none
 	AdSeen  []int64 `json:"adSeen,omitempty"`  // who has had their ad wait since the game began
 	Open    bool    `json:"open,omitempty"`    // listed in the matchmaking pool
 	FillAt  int64   `json:"fillAt,omitempty"`  // unix ms when a bot takes an empty seat
 	BotAt   int64   `json:"botAt,omitempty"`   // unix ms of the next bot move
-
-	// Holder invited a friend who was not in the app. Until HeldUntil (unix
-	// ms) their seat, and so the table, outlasts their dropping.
-	// AskedWithCompany: others were there when they asked, so being seen with
-	// company says nothing about the friend, and does not end the wait.
-	Holder           int64 `json:"holder,omitempty"`
-	HeldUntil        int64 `json:"heldUntil,omitempty"`
-	AskedWithCompany bool  `json:"askedWithCompany,omitempty"`
 
 	game    games.Game
 	changed bool
@@ -158,23 +157,26 @@ func (r *RoomState) wake() int64 {
 	return r.BotAt
 }
 
-// held says whether the table is being kept for an invite. Online tables never
-// are: strangers would be left waiting.
-func (r *RoomState) held(now time.Time) bool {
-	return !r.Auto && r.Holder != 0 && now.UnixMilli() < r.HeldUntil
+// holds says whether a member's seat is being kept for an invite of theirs.
+// Seats at online tables never are: strangers would be left waiting.
+func (r *RoomState) holds(m *Member, now time.Time) bool {
+	return !r.Auto && now.UnixMilli() < m.HeldUntil
 }
 
-// endWait lets go of a held table once whoever held it is seen at it with
+// held says whether the table is being kept for anyone.
+func (r *RoomState) held(now time.Time) bool {
+	return slices.ContainsFunc(r.Members, func(m *Member) bool { return r.holds(m, now) })
+}
+
+// endWait lets go of a kept seat once its owner is seen at the table with
 // company. A friend arriving is not enough: a phone that has just locked looks
 // connected until the server's read of it times out.
-func (r *RoomState) endWait() {
+func (r *RoomState) endWait(m *Member) {
 	// Company they already had is not who they are waiting for.
-	if h := r.member(r.Holder); r.AskedWithCompany || h == nil || h.Away != 0 {
+	if m.HeldUntil == 0 || m.AskedWithCompany || m.Away != 0 || !r.company(m.ID) {
 		return
 	}
-	if r.company(r.Holder) {
-		r.Holder, r.HeldUntil, r.changed = 0, 0, true
-	}
+	m.HeldUntil, r.changed = 0, true
 }
 
 // company says whether another person is at the table and not away.
@@ -191,17 +193,17 @@ func (r *RoomState) company(id int64) bool {
 // it, company or not: what company there is may leave, or may already be gone
 // without the server knowing.
 func (r *RoomState) holdFor(id int64, now time.Time) {
-	if r.Auto || r.member(id) == nil {
+	m := r.member(id)
+	if r.Auto || m == nil {
 		return
 	}
-	r.Holder, r.HeldUntil, r.changed = id, now.Add(InviteTTL).UnixMilli(), true
-	r.AskedWithCompany = r.company(id)
+	m.HeldUntil, m.AskedWithCompany, r.changed = now.Add(InviteTTL).UnixMilli(), r.company(id), true
 }
 
 // grace is how long a member who dropped keeps their seat. A running game
-// waits no longer for the one holding the table than for anyone else.
+// waits no longer for someone whose seat is kept than for anyone else.
 func (r *RoomState) grace(id int64, now time.Time) time.Duration {
-	if id == r.Holder && r.held(now) && !r.playing() {
+	if m := r.member(id); m != nil && r.holds(m, now) && !r.playing() {
 		return inviteGrace
 	}
 	return awayGrace
@@ -222,6 +224,18 @@ func (r *RoomState) member(id int64) *Member {
 		}
 	}
 	return nil
+}
+
+// present is everyone but one who is at the table and looking at it: not a
+// computer player, not a seat held for someone gone, not an app put away.
+func (r *RoomState) present(but int64) []int64 {
+	var ids []int64
+	for _, m := range r.Members {
+		if m.ID != but && !m.Bot && m.Away == 0 && !m.Bg {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
 }
 
 // seat is where a member sits in the current game, -1 for someone watching.
@@ -272,7 +286,7 @@ func (r *RoomState) snapshot() []byte {
 	b, _ := json.Marshal(map[string]any{"t": "room", "room": map[string]any{
 		"id": r.ID, "name": r.Name, "host": r.Host, "members": members,
 		"gameId": r.GameID, "players": r.Players, "game": game, "v": r.V,
-		"auto": r.Auto, "solo": r.Solo, "startAt": r.StartAt, "rest": r.resting(), "idle": r.Idle,
+		"auto": r.Auto, "solo": r.Solo, "level": games.Level(r.Level), "startAt": r.StartAt, "rest": r.resting(), "idle": r.Idle,
 		"hold": r.heldByAd(time.Now()),
 	}})
 	return b
@@ -297,15 +311,9 @@ func (r *RoomState) post(msg ChatMsg) {
 	r.changed = true
 }
 
-func (r *RoomState) join(id int64, name, inst, conn string) error {
-	if m := r.member(id); m != nil { // coming back, possibly on another server
-		m.Away, m.Inst, m.Conn, m.Voice, m.Muted = 0, inst, conn, false, false
-		r.changed = true
-		if id == r.Holder {
-			r.endWait()
-		}
-		return nil
-	}
+// refuses says why someone who is not at the table yet cannot sit down at it,
+// or nil when they can.
+func (r *RoomState) refuses() error {
 	if len(r.Members) >= maxMembers {
 		return userErr("That table is full")
 	}
@@ -319,6 +327,19 @@ func (r *RoomState) join(id int64, name, inst, conn string) error {
 		if info := games.ByID(r.GameID); info != nil && len(r.Members) >= info.Max {
 			return userErr("That table is full")
 		}
+	}
+	return nil
+}
+
+func (r *RoomState) join(id int64, name, inst, conn string) error {
+	if m := r.member(id); m != nil { // coming back, possibly on another server
+		m.Away, m.Inst, m.Conn, m.Voice, m.Muted = 0, inst, conn, false, false
+		r.changed = true
+		r.endWait(m)
+		return nil
+	}
+	if err := r.refuses(); err != nil {
+		return err
 	}
 	// Someone new sitting down at a resting table is asking for a game: it
 	// counts down again. (resting is only ever true at an online table.)
@@ -374,9 +395,6 @@ func (r *RoomState) unseat(id int64, tell bool) {
 	name := r.Members[idx].Name
 	r.Members = append(r.Members[:idx], r.Members[idx+1:]...)
 	r.changed = true
-	if id == r.Holder {
-		r.Holder, r.HeldUntil = 0, 0
-	}
 	if len(r.Members) == 0 {
 		return
 	}
@@ -430,7 +448,7 @@ func (r *RoomState) sweep(alive func(inst string) bool, now time.Time) {
 // does not take it, so the asker comes back to their own table.
 func (r *RoomState) passHost(now time.Time) {
 	h := r.member(r.Host)
-	if h == nil || h.ID != r.Holder || h.Away == 0 || now.UnixMilli()-h.Away <= awayGrace.Milliseconds() {
+	if h == nil || h.HeldUntil == 0 || h.Away == 0 || now.UnixMilli()-h.Away <= awayGrace.Milliseconds() {
 		return
 	}
 	var there []int64
@@ -685,6 +703,7 @@ type inMsg struct {
 	To    int64           `json:"to"`
 	On    bool            `json:"on"`
 	Muted bool            `json:"muted"`
+	Level string          `json:"level"` // of the computer players, with "solo"
 }
 
 // handle applies one message from a member.
@@ -693,10 +712,8 @@ func (r *RoomState) handle(uid int64, name string, m inMsg) error {
 	if me == nil {
 		return userErr("You are not at this table any more")
 	}
-	// Anything the one holding the table does shows they are really at it.
-	if uid == r.Holder {
-		r.endWait()
-	}
+	// Anything someone with a kept seat does shows they are really at the table.
+	r.endWait(me)
 	switch m.T {
 	case "chat":
 		text := strings.TrimSpace(m.Text)
