@@ -3,6 +3,7 @@ import { Animated, Easing, PanResponder, Platform, StyleSheet, View, type Gestur
 import { native, Pop } from '../fx/motion';
 import { hush, sfx } from '../fx/sound';
 import { T } from '../fx/timing';
+import { MAX_BOARD } from '../layout';
 import { Text } from '../text';
 import { C, SEAT } from '../theme';
 import { Tap, useReducedMotion } from '../ui';
@@ -40,7 +41,7 @@ function freeFrom(g: any, k: number) {
 }
 
 export function Dots({ g, me, names, act, width, hotSeat, onHold }: GameProps) {
-  const cell = (Math.min(width, 520) - 2 * PAD - DOT * (N + 1)) / N;
+  const cell = (Math.min(width, MAX_BOARD) - 2 * PAD - DOT * (N + 1)) / N;
   const step = cell + DOT; // from the middle of one dot to the next
   const mine = !g.over && g.turn === me;
   // Lines on the board as it comes into view lie still. One drawn after that is

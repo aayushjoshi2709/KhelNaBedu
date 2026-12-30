@@ -3,6 +3,7 @@ import { Animated, StyleSheet, View } from 'react-native';
 import { Tap, useReducedMotion } from '../ui';
 import { Text } from '../text';
 import { ART, C, ON_ART, SEAT } from '../theme';
+import { MAX_BOARD } from '../layout';
 import { Rows, Scores, type GameProps } from './shared';
 import { Flip, Pop, useRun } from '../fx/motion';
 import { T } from '../fx/timing';
@@ -85,7 +86,7 @@ const Chalk = memo(function Chalk({ path, size, thick, color, live, delay, ms = 
 });
 
 export function TicTacToe({ g, me, act, width }: GameProps) {
-  const size = Math.min(width, 520);
+  const size = Math.min(width, MAX_BOARD);
   const cell = size / 3;
   const mine = !g.over && g.turn === me;
   const { game, isNew } = useLanded(g.board);
@@ -165,7 +166,7 @@ const Disc = memo(function Disc({ cell, row, color, ring, dim, live, won, land }
 });
 
 export function Connect4({ g, me, act, width }: GameProps) {
-  const size = Math.min(width, 520);
+  const size = Math.min(width, MAX_BOARD);
   const cell = size / 7;
   const mine = !g.over && g.turn === me;
   const { game, isNew } = useLanded(g.board);
@@ -228,7 +229,7 @@ const Piece = memo(function Piece({ cell, side, live, delay }: { cell: number; s
 });
 
 export function Reversi({ g, me, names, act, width }: GameProps) {
-  const size = Math.min(width, 520);
+  const size = Math.min(width, MAX_BOARD);
   const cell = size / 8;
   const mine = !g.over && g.turn === me;
   const { game, was, isNew } = useLanded(g.board);
@@ -281,7 +282,7 @@ function Hop({ on, height, children }: { on: boolean; height: number; children: 
 }
 
 export function Memory({ g, me, names, act, width, hotSeat }: GameProps) {
-  const size = Math.min(width, 520);
+  const size = Math.min(width, MAX_BOARD);
   const cell = size / 4;
   const mine = !g.over && g.turn === me;
   return (

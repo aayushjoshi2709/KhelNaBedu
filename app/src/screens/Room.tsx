@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type ComponentRef, type MutableRefObject } from 'react';
 import { ActivityIndicator, Animated, Easing, Keyboard, KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, useWindowDimensions, View } from 'react-native';
-import { Text, TextInput } from '../text';
+import { Text, TextInput, type InputRef } from '../text';
 import { Banner, showInterstitial, showLongAd } from '../ads';
 
 // Every third finished game shows the long full-screen ad instead of the
 // short one. Counted per app session.
 const LONG_AD_EVERY = 3;
 let gamesEnded = 0;
-import { GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
+import { BOARD_GAMES, GAME_VIEWS, SOCIAL, gameIcon, statusLine } from '../games';
 import { DICE_GAMES, DiceBar } from '../games/dice';
 import { Confetti } from '../fx/confetti';
 import { SoundToggle } from '../fx/soundToggle';
@@ -16,7 +16,7 @@ import { HowTo } from '../howTo';
 import { landmarkWith, standing, type Standing } from '../together';
 import { coopResult } from '../games/social';
 import { Icon } from '../icons';
-import { useLayout } from '../layout';
+import { useFitBoard, useLayout } from '../layout';
 import { InviteSheet, invitable } from './InviteSheet';
 import { EMOJI, STICKERS, Sticker, chatPreview, stickerCode, stickerOf } from '../stickers';
 import { BOARD_COLOURS, useCountdown } from '../games/shared';
@@ -46,10 +46,6 @@ const justDone = (open: Mission[], now: Mission[]) => {
 // 'Priya', 'Priya and Kabir', 'Priya, Kabir and 1 more'
 const listed = (names: string[]) => (names.length < 3 ? names.join(' and ') : `${names[0]}, ${names[1]} and ${names.length - 2} more`);
 
-// Games played on a board: the end card waits a moment on these, so that the
-// move that ended the game is seen where it was made.
-const BOARD_GAMES = ['tictactoe', 'connect4', 'reversi', 'dots', 'memory', 'snakes', 'ludo'];
-
 type Props = {
   user: User;
   token: string;
@@ -74,15 +70,15 @@ type Props = {
 export function Room({ user, token, conn, online, room, chat, games, ice, rtcHandler, asked, rung, ads, onRemoveAds, onBlocked, notify, refreshUser, onOffline }: Props) {
   const { width } = useWindowDimensions();
   // The table gets a wider column on tablets and desktops, and the board is
-  // also held to the window's height so it never runs off a short screen.
+  // also held to the height there is, so it never runs off a short screen.
   const L = useLayout();
   const colW = L.mid ? 600 : MAX_W;
   // A small phone: the computer's label moves onto its picture and the blocks
   // sit closer, so more of the table fits.
   const short = L.height < 700;
-  // What a table needs besides the board. The dice games also have the dice
-  // under it, and with other people the message bar; what follows the board
-  // may take a scroll.
+  // What a table needs besides the board, guessed. The dice games also have the
+  // dice under it, and with other people the message bar. A board game is then
+  // fitted to the height there really is (useFitBoard, below).
   const around = DICE_GAMES.includes(room.gameId) ? (room.solo ? 340 : 355) + (short ? 0 : 30) : 300;
   const inner = Math.max(240, Math.min(Math.min(width, colW) - 32, L.height - around));
   const [draft, setDraft] = useState('');
@@ -95,9 +91,11 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [chatFocus, setChatFocus] = useState(false); // the box's border, not the input's, shows it
   const [typing, setTyping] = useState(false); // a phone's keyboard is up
+  const chatBox = useRef<InputRef>(null);
   useEffect(() => {
     const up = Keyboard.addListener('keyboardDidShow', () => setTyping(true));
-    const down = Keyboard.addListener('keyboardDidHide', () => setTyping(false));
+    // Closed with Android's Back, it leaves the box focused: let go of that.
+    const down = Keyboard.addListener('keyboardDidHide', () => (setTyping(false), chatBox.current?.blur()));
     return () => {
       up.remove();
       down.remove();
@@ -275,7 +273,8 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   const over = !!g?.over;
   const playing = !!g && !over;
   // The end card. A board game holds it back a moment once the winning move has
-  // played out; a game found already over shows it at once.
+  // played out, so that the move is seen where it was made; a game found already
+  // over shows it at once.
   const seenOver = over && !!shown?.over;
   const holds = BOARD_GAMES.includes(room.gameId);
   const [raised, setRaised] = useState(over);
@@ -639,6 +638,12 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
   // The dice stay under the board, in view. With very little height (a phone on
   // its side, or its keyboard up) they scroll with the table instead.
   const cramped = L.height < 500 || typing;
+  // The board shrinks until the game shows without a scroll. Not for the end
+  // card, a message being typed or the sticker picker, which are only passing
+  // through. On a phone the box's focus says so before the keyboard does.
+  const onBoard = BOARD_GAMES.includes(room.gameId);
+  const writing = typing || (chatFocus && Platform.OS !== 'web');
+  const fit = useFitBoard(inner, Math.max(240, Math.min(width, colW) - 32), !onBoard || !g || !View_ || late || ended || writing || emojiOpen);
   // A phone has no room for the speaker beside the table's name and its code (or
   // VS COMPUTER): it takes the end of the players' row instead.
   const tight = L.width < 480;
@@ -743,6 +748,8 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
         <ScrollView
           ref={mainScroll}
           scrollEnabled={!holding}
+          onLayout={fit.onLayout}
+          onContentSizeChange={fit.onContentSizeChange}
           style={[{ flex: 1 }, !online && { opacity: 0.5 }]}
           pointerEvents={online ? 'auto' : 'none'}
           contentContainerStyle={s.stage}>
@@ -916,7 +923,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
               {/* A game nobody wins shows all of its result on the card. */}
               {!(g.over && g.coop) && (
                 <View onStartShouldSetResponderCapture={touched}>
-                  <View_ g={g} me={me} names={names} act={(data) => conn.send({ t: 'act', data })} width={inner} onHold={setHolding} />
+                  <View_ g={g} me={me} names={names} act={(data) => conn.send({ t: 'act', data })} width={onBoard ? fit.side : inner} onHold={setHolding} />
                 </View>
               )}
               {cramped && dice}
@@ -1075,6 +1082,7 @@ export function Room({ user, token, conn, online, room, chat, games, ice, rtcHan
                   <Icon name="emoticon-happy-outline" size={24} color={emojiOpen ? C.violet : C.mute} />
                 </Tap>
                 <TextInput
+                  ref={chatBox}
                   style={s.fieldInput}
                   placeholder="Message"
                   placeholderTextColor={C.mute}

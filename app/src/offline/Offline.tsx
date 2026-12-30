@@ -2,7 +2,7 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { announce } from '../announce';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { GameTile } from '../gameCards';
-import { GAME_VIEWS, gameIcon } from '../games';
+import { BOARD_GAMES, GAME_VIEWS, gameIcon } from '../games';
 import { DICE_GAMES, DiceBar } from '../games/dice';
 import { BOARD_COLOURS, statusLine } from '../games/shared';
 import { Confetti } from '../fx/confetti';
@@ -11,7 +11,7 @@ import { T } from '../fx/timing';
 import { useCues } from '../fx/useCues';
 import { HowTo } from '../howTo';
 import { Icon } from '../icons';
-import { useLayout } from '../layout';
+import { useFitBoard, useLayout } from '../layout';
 import { useLevel } from '../level';
 import { LevelSheet } from '../screens/LevelSheet';
 import { Text } from '../text';
@@ -267,11 +267,14 @@ function Table({ id, n, computer, level, notify, covered, onBack, onSetup }: Set
   const short = L.height < 700;
   // As at a table: a phone has no room for the speaker beside the game's name.
   const tight = L.width < 480;
-  // As at a table (Room.tsx): the board is held to the window's height. The
-  // players' row is taller here by the computer players' BOT tags.
+  // As at a table (Room.tsx): a first guess at the height the board has, then
+  // the board games are fitted to what is really there. The players' row is
+  // taller here by the computer players' BOT tags.
   const around = (DICE_GAMES.includes(id) ? 340 + (short ? 0 : 30) : 300) + (computer && !short ? 20 : 0);
   const inner = Math.max(240, Math.min(Math.min(width, colW) - 32, L.height - around));
   const cramped = L.height < 500;
+  const onBoard = BOARD_GAMES.includes(id);
+  const fit = useFitBoard(inner, Math.max(240, Math.min(width, colW) - 32), !onBoard || seen.over);
   // These boards list everyone with their scores, so on a short screen the
   // players' row above them only pushes the answers off it.
   const listed = short && ['rps', 'quiz', 'scramble', 'tambola'].includes(id);
@@ -346,7 +349,7 @@ function Table({ id, n, computer, level, notify, covered, onBack, onSetup }: Set
           </View>
         )}
 
-        <ScrollView style={{ flex: 1 }} scrollEnabled={!holding} contentContainerStyle={[s.stage, { paddingBottom: bottom }]} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ flex: 1 }} scrollEnabled={!holding} onLayout={fit.onLayout} onContentSizeChange={fit.onContentSizeChange} contentContainerStyle={[s.stage, { paddingBottom: bottom }]} keyboardShouldPersistTaps="handled">
           {seen.over ? (
             <View style={[ui.card, s.result, won && { borderColor: C.accent }]}>
               {won && <Confetti />}
@@ -386,7 +389,7 @@ function Table({ id, n, computer, level, notify, covered, onBack, onSetup }: Set
               <Btn big style={{ alignSelf: 'stretch' }} label={`Show my ${thing}`} onPress={() => act({ ready: true })} />
             </View>
           ) : (
-            <View_ g={g} me={me} names={names} act={act} width={inner} hotSeat={!computer} onHold={setHolding} />
+            <View_ g={g} me={me} names={names} act={act} width={onBoard ? fit.side : inner} hotSeat={!computer} onHold={setHolding} />
           )}
           {/* Passed round, the answer stays up until the next player has the phone. */}
           {g.turns && g.reveal && !g.over && (

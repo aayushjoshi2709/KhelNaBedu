@@ -4,6 +4,7 @@ import { lasts } from '../fx/cues';
 import { T } from '../fx/timing';
 import { useShown } from '../fx/useShown';
 import { Icon } from '../icons';
+import { MAX_BOARD } from '../layout';
 import { Text } from '../text';
 import { C, SEAT, SEAT_MARK } from '../theme';
 import { Btn, Tap } from '../ui';
@@ -65,7 +66,7 @@ export function Snakes({ g, me, names, width, hotSeat }: GameProps) {
   const roller = told.over || told.dice === 6 ? told.turn : (told.turn + told.n - 1) % told.n;
   const rolled = `${!hotSeat && roller === me ? 'You' : names[roller]} rolled ${told.dice}. `;
   const snakeNote = { ladder: 'Up the ladder!', snake: 'Bitten by a snake!', over: '100 needs an exact roll' }[told.msg as string];
-  const size = Math.min(width, 520);
+  const size = Math.min(width, MAX_BOARD);
   const cell = size / 10;
   // The numbers are a sheet of their own, over the ladders and snakes.
   const squares = [];
@@ -146,6 +147,14 @@ export function Snakes({ g, me, names, width, hotSeat }: GameProps) {
   const over = [StyleSheet.absoluteFill, { pointerEvents: 'none' as const }];
   return (
     <View style={{ gap: 12 }}>
+      {/* Each player's colour and mark, with the square they are on. Above the
+          board, as in every game: under it the dice can cover it. */}
+      <Scores
+        scores={told.pos}
+        names={names}
+        me={hotSeat ? -1 : me}
+        marks={told.pos.map((_: number, i: number) => <Icon key={i} name={SEAT_MARK[i % SEAT_MARK.length]} size={14} color={SEAT[i]} />)}
+      />
       <View style={{ alignSelf: 'center' }}>
         <Rows cols={10} cells={squares} />
         <Ladders jumps={g.jumps} cell={cell} />
@@ -155,13 +164,6 @@ export function Snakes({ g, me, names, width, hotSeat }: GameProps) {
         <View style={over}>{tokens}</View>
       </View>
       <Text style={{ color: C.dim, textAlign: 'center', fontSize: 14 }}>{snakeNote ? rolled + snakeNote : 'First to 100'}</Text>
-      {/* Each player's colour and mark, with the square they are on. */}
-      <Scores
-        scores={told.pos}
-        names={names}
-        me={hotSeat ? -1 : me}
-        marks={told.pos.map((_: number, i: number) => <Icon key={i} name={SEAT_MARK[i % SEAT_MARK.length]} size={14} color={SEAT[i]} />)}
-      />
     </View>
   );
 }
@@ -211,7 +213,7 @@ function spot(seat: number, prog: number, token: number): RC {
 const onSquare = ([r, c]: RC): Spot => ({ x: c + 0.5, y: r + 0.5, d: 0.8 });
 
 export function Ludo({ g, me, names, act, width, hotSeat }: GameProps) {
-  const size = Math.min(width, 520);
+  const size = Math.min(width, MAX_BOARD);
   const u = size / 15;
   const mine = !g.over && g.turn === me;
   const was: any = useWas(g);
@@ -328,6 +330,7 @@ export function Ludo({ g, me, names, act, width, hotSeat }: GameProps) {
       }[told.msg as string];
   return (
     <View style={{ gap: 12 }}>
+      <SeatKey seats={g.seats} names={names} me={hotSeat ? -1 : me} />
       <View style={{ width: size, height: size, alignSelf: 'center', backgroundColor: C.card, borderRadius: 6, overflow: 'hidden' }}>
         {YARD.map(([r, c], seat) => (
           <View key={seat} style={[{ position: 'absolute', top: r * u, left: c * u, width: 6 * u, height: 6 * u, backgroundColor: SEAT[seat], opacity: g.seats.includes(seat) ? 1 : 0.25 }, center]}>
@@ -341,7 +344,6 @@ export function Ludo({ g, me, names, act, width, hotSeat }: GameProps) {
         {tokens}
       </View>
       <Text style={{ color: C.dim, textAlign: 'center', fontSize: 14 }}>{note ?? ' '}</Text>
-      <SeatKey seats={g.seats} names={names} me={hotSeat ? -1 : me} />
     </View>
   );
 }

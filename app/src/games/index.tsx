@@ -29,5 +29,8 @@ export const GAME_VIEWS: Record<string, ComponentType<GameProps>> = {
 
 export { GAME_ICONS, gameIcon } from '../icons';
 
+// Games on a board that takes the side it is given: it is fitted to the screen.
+export const BOARD_GAMES = ['snakes', 'ludo', 'tictactoe', 'connect4', 'reversi', 'dots', 'memory'];
+
 // Games about getting to know each other, listed first in the lobby.
 export { SOCIAL } from '../rules';
